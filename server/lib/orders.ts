@@ -1,0 +1,353 @@
+/**
+ * Order service: the only place that changes order state.
+ * Both the webhook and the status poll funnel through `applyPayment`, which is idempotent
+ * and never moves an order out of a final status.
+ */
+import { randomBytes } from 'node:crypto'
+import { config } from '../config'
+import { isKnownCountry, methodsFor } from '../../shared/countries'
+import type { OrderStatus, PaymentMethod, PayerInput, PublicOrder } from '../../shared/types'
+import { isValidCuit, isValidEmail, normalizeBrTaxId, normalizeCoPhone, digitsOnly } from '../../shared/validators'
+import { AppError } from './errors'
+import { log, logError } from './log'
+import { notifyMerchant } from './notify'
+import { getProvider, ProviderError, type ProviderEstimate, type ProviderPayment, type ProviderPaymentStatus } from './payment-provider'
+import { getStore, type Order } from './store'
+
+const FINAL: OrderStatus[] = ['paid', 'failed', 'refunded']
+const SYNC_MIN_INTERVAL_MS = 15_000
+
+export interface CreateSessionInput {
+  amountCents: number
+  reference: string
+  description?: string
+  successUrl?: string
+  cancelUrl?: string
+  customerEmail?: string
+  metadata?: Record<string, string>
+}
+
+/* ----------------------------- sessions ----------------------------- */
+
+/** Redirect targets must be https on an allow-listed host: prevents open-redirect abuse. */
+export function validateRedirect(url: string | undefined, field: string): string | null {
+  if (!url) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    throw new AppError(400, 'session.invalidUrl', `${field} is not a valid URL`)
+  }
+  const localOk = !config.isProd && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
+  const hostOk = config.allowedRedirectHosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))
+  if (!localOk && !(u.protocol === 'https:' && hostOk)) {
+    throw new AppError(400, 'session.urlNotAllowed', `${field} host is not in ALLOWED_REDIRECT_HOSTS`)
+  }
+  return u.toString()
+}
+
+export async function createSession(input: CreateSessionInput): Promise<Order> {
+  if (!Number.isInteger(input.amountCents) || input.amountCents < config.minAmountCents || input.amountCents > config.maxAmountCents) {
+    throw new AppError(400, 'session.invalidAmount', `amount_cents must be an integer between ${config.minAmountCents} and ${config.maxAmountCents}`)
+  }
+  const reference = (input.reference ?? '').trim()
+  if (!reference || reference.length > 120) throw new AppError(400, 'session.invalidReference', 'reference is required (max 120 chars)')
+  if (input.customerEmail && !isValidEmail(input.customerEmail)) throw new AppError(400, 'session.invalidEmail')
+
+  const store = getStore()
+  // Idempotent per reference: re-creating a session for the same unpaid order returns the same one.
+  const existing = await store.findByReference(reference)
+  if (existing && (existing.status === 'open' || existing.status === 'processing') && existing.expiresAt > Date.now()) {
+    if (existing.amountCents !== input.amountCents) throw new AppError(409, 'session.referenceConflict', 'reference already has an open session with a different amount')
+    return existing
+  }
+  if (existing && existing.status === 'paid') throw new AppError(409, 'session.alreadyPaid', 'this reference is already paid')
+
+  const now = Date.now()
+  const order: Order = {
+    id: `cs_${randomBytes(18).toString('base64url')}`,
+    reference,
+    description: input.description?.trim().slice(0, 120) || null,
+    provider: getProvider().name,
+    amountCents: input.amountCents,
+    token: config.settlement.token,
+    status: 'open',
+    country: null,
+    method: null,
+    quote: null,
+    quoteAttempt: 0,
+    paymentId: null,
+    instructions: null,
+    txHash: null,
+    successUrl: validateRedirect(input.successUrl, 'success_url'),
+    cancelUrl: validateRedirect(input.cancelUrl, 'cancel_url'),
+    customerEmail: input.customerEmail ?? null,
+    customerName: null,
+    metadata: sanitizeMetadata(input.metadata),
+    expiresAt: now + config.sessionTtlMs,
+    createdAt: now,
+    updatedAt: now,
+    paidAt: null,
+    lastSyncAt: 0,
+    merchantNotified: null,
+    deliveries: [],
+  }
+  await store.create(order)
+  log('order.created', { order: order.id, reference, amountCents: order.amountCents })
+  return order
+}
+
+function sanitizeMetadata(m: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(m ?? {}).slice(0, 20)) out[k.slice(0, 40)] = String(v).slice(0, 200)
+  return out
+}
+
+export function toPublic(o: Order): PublicOrder {
+  const provider = getProvider()
+  const returnUrl =
+    o.status === 'paid' && o.successUrl ? withParams(o.successUrl, { session: o.id, status: 'paid', reference: o.reference }) : null
+  return {
+    id: o.id,
+    reference: o.reference,
+    description: o.description ?? null,
+    merchantName: config.merchantName,
+    amountCents: o.amountCents,
+    settlementToken: o.token,
+    status: o.status,
+    country: o.country,
+    method: o.method,
+    quote: o.quote,
+    instructions: o.instructions,
+    expiresAt: o.expiresAt,
+    paidAt: o.paidAt,
+    returnUrl,
+    cancelUrl: o.cancelUrl,
+    testMode: provider.testMode,
+  }
+}
+
+function withParams(url: string, params: Record<string, string>): string {
+  const u = new URL(url)
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+  return u.toString()
+}
+
+/** Loads an order for the browser: expires stale open sessions and lazily reconciles with the provider. */
+export async function getOrderForClient(id: string): Promise<Order> {
+  let order = await getStore().get(id)
+  if (!order) throw new AppError(404, 'order.notFound')
+  if (order.status === 'open' && order.expiresAt < Date.now()) order = (await expireOrder(order.id)) ?? order
+  if (order.status === 'processing' && order.paymentId && Date.now() - order.lastSyncAt > SYNC_MIN_INTERVAL_MS) {
+    order = (await syncOrder(order.id)) ?? order
+  }
+  return order
+}
+
+export async function expireOrder(id: string): Promise<Order | null> {
+  const updated = await getStore().update(id, (o) => {
+    if (o.status !== 'open' || o.expiresAt >= Date.now()) return
+    o.status = 'expired'
+    o.updatedAt = Date.now()
+  })
+  if (updated?.status === 'expired') {
+    log('order.expired', { order: id })
+    void notifyMerchant(id).catch((e: unknown) => logError('notify.failed', e, { order: id }))
+  }
+  return updated
+}
+
+/** Background sweep: only sessions with no payment attached ever expire. */
+export async function expireStaleOrders(): Promise<void> {
+  const open = await getStore().list({ limit: 200, status: 'open' })
+  for (const o of open) if (o.expiresAt < Date.now()) await expireOrder(o.id)
+}
+
+/* ----------------------------- estimate ----------------------------- */
+
+const estimateCache = new Map<string, { at: number; value: ProviderEstimate }>()
+const ESTIMATE_TTL_MS = 60_000
+
+/** Indicative local price for the order amount. Cached for a minute so page loads do not hammer the provider. */
+export async function estimateOrder(orderId: string, method: PaymentMethod): Promise<ProviderEstimate> {
+  const order = await getOrderForClient(orderId)
+  if (order.status !== 'open') throw new AppError(409, 'order.locked')
+  if (!config.enabledMethods.includes(method)) throw new AppError(400, 'method.notAvailable')
+  const cacheKey = `${method}:${order.token}:${order.amountCents}`
+  const hit = estimateCache.get(cacheKey)
+  if (hit && Date.now() - hit.at < ESTIMATE_TTL_MS) return hit.value
+  try {
+    const value = await getProvider().estimate({ amountCents: order.amountCents, token: config.settlement.token, method })
+    estimateCache.set(cacheKey, { at: Date.now(), value })
+    return value
+  } catch (err) {
+    if (err instanceof ProviderError) throw new AppError(err.status, err.userMessage)
+    throw err
+  }
+}
+
+/* ------------------------------ quote ------------------------------- */
+
+export interface QuoteRequest {
+  country: string
+  method: PaymentMethod
+  payer?: PayerInput
+}
+
+export async function createQuote(orderId: string, req: QuoteRequest): Promise<Order> {
+  const order = await getOrderForClient(orderId)
+  if (order.status === 'expired') throw new AppError(410, 'order.expired')
+  if (order.status !== 'open') throw new AppError(409, 'order.locked') // a payin cannot be cancelled: the rail is locked once created
+  if (order.paymentId) throw new AppError(409, 'order.locked')
+
+  const country = (req.country ?? '').toUpperCase()
+  if (!isKnownCountry(country)) throw new AppError(400, 'country.unknown')
+  const allowed = methodsFor(country, config.enabledMethods)
+  if (!allowed.includes(req.method)) throw new AppError(400, 'method.notAvailable')
+  const payer = validatePayer(req.method, req.payer ?? {})
+
+  const attempt = order.quoteAttempt + 1
+  await getStore().update(orderId, (o) => {
+    o.quoteAttempt = attempt
+  })
+
+  try {
+    const quote = await getProvider().createQuote({
+      amountCents: order.amountCents,
+      token: config.settlement.token,
+      method: req.method,
+      country,
+      payer,
+      idempotencyKey: `${order.id}:q${attempt}`,
+    })
+    const updated = await getStore().update(orderId, (o) => {
+      if (o.paymentId) return // lost a race with a payment: keep it
+      o.country = country
+      o.method = req.method
+      o.customerName = payer.fullName ?? o.customerName
+      o.customerEmail = payer.email ?? o.customerEmail
+      o.quote = { id: quote.id, method: req.method, expiresAt: quote.expiresAt, senderAmount: quote.senderAmount, senderCurrency: quote.senderCurrency, rate: quote.rate }
+      o.updatedAt = Date.now()
+    })
+    log('quote.created', { order: orderId, method: req.method, country, quote: quote.id, sender: `${quote.senderAmount} ${quote.senderCurrency}` })
+    return updated as Order
+  } catch (err) {
+    if (err instanceof ProviderError) {
+      logError('quote.failed', err, { order: orderId, method: req.method })
+      throw new AppError(err.status, err.userMessage)
+    }
+    throw err
+  }
+}
+
+/**
+ * Server-side authority on customer data. Name and email are kept on the order (receipts and
+ * reconciliation); tax ids and phones are used for the provider request only and never stored.
+ */
+function validatePayer(method: PaymentMethod, p: PayerInput): PayerInput {
+  const fullName = (p.fullName ?? '').trim()
+  if (fullName.length < 3 || fullName.length > 80) throw new AppError(400, 'payer.nameInvalid')
+  if (!isValidEmail(p.email ?? '')) throw new AppError(400, 'payer.emailInvalid')
+  const base: PayerInput = { fullName, email: p.email }
+
+  if (method === 'pix') {
+    const taxId = normalizeBrTaxId(p.taxId ?? '')
+    if (!taxId) throw new AppError(400, 'payer.taxIdInvalid')
+    return { ...base, taxId }
+  }
+  if (method === 'transfers') {
+    if (!isValidCuit(p.taxId ?? '')) throw new AppError(400, 'payer.taxIdInvalid')
+    return { ...base, taxId: digitsOnly(p.taxId ?? '') }
+  }
+  if (method === 'pse') {
+    const phone = normalizeCoPhone(p.phone ?? '')
+    const doc = digitsOnly(p.taxId ?? '')
+    if (p.docType !== 'CC' && p.docType !== 'NIT') throw new AppError(400, 'payer.docInvalid')
+    if (doc.length < 5 || doc.length > 12) throw new AppError(400, 'payer.docInvalid')
+    if (!phone) throw new AppError(400, 'payer.phoneInvalid')
+    return { ...base, docType: p.docType, taxId: doc, phone }
+  }
+  return base
+}
+
+/* ----------------------------- payment ------------------------------ */
+
+export async function createPayment(orderId: string, quoteId: string): Promise<Order> {
+  const order = await getOrderForClient(orderId)
+  if (order.paymentId) return order // idempotent: a double click returns the same payment
+  if (order.status === 'expired') throw new AppError(410, 'order.expired')
+  if (order.status !== 'open') throw new AppError(409, 'order.locked')
+  if (!order.quote || order.quote.id !== quoteId || !order.method) throw new AppError(409, 'quote.invalid')
+  if (order.quote.expiresAt <= Date.now()) throw new AppError(409, 'quote.expired')
+
+  try {
+    const payment = await getProvider().createPayment({
+      quoteId,
+      method: order.method,
+      // Bound to order + quote: two concurrent requests can never create two payins.
+      idempotencyKey: `${order.id}:${quoteId}`,
+    })
+    const updated = await getStore().update(orderId, (o) => {
+      if (!o.paymentId) {
+        o.paymentId = payment.id
+        o.instructions = payment.instructions
+        o.status = 'processing'
+        o.updatedAt = Date.now()
+      }
+    })
+    log('payment.created', { order: orderId, payment: payment.id, method: order.method, providerStatus: payment.status })
+    // The provider may already report a final status (rare); reconcile immediately.
+    return (await applyPayment(orderId, payment)) ?? (updated as Order)
+  } catch (err) {
+    if (err instanceof ProviderError) {
+      logError('payment.failed', err, { order: orderId })
+      throw new AppError(err.status, err.userMessage)
+    }
+    throw err
+  }
+}
+
+/* -------------------------- state transitions ------------------------ */
+
+function toOrderStatus(s: ProviderPaymentStatus): OrderStatus {
+  if (s === 'completed') return 'paid'
+  if (s === 'failed') return 'failed'
+  if (s === 'refunded') return 'refunded'
+  return 'processing' // processing | on_hold (held for review)
+}
+
+/** Idempotent: re-applying the same provider state changes nothing. Final statuses are sticky. */
+export async function applyPayment(orderId: string, payment: Pick<ProviderPayment, 'status' | 'instructions' | 'txHash'>): Promise<Order | null> {
+  const next = toOrderStatus(payment.status)
+  const updated = await getStore().update(orderId, (o) => {
+    o.lastSyncAt = Date.now()
+    if (payment.instructions && !o.instructions) o.instructions = payment.instructions
+    if (payment.txHash && !o.txHash) o.txHash = payment.txHash
+    if (FINAL.includes(o.status)) return
+    if (o.status === next) return
+    o.status = next
+    o.updatedAt = Date.now()
+    if (next === 'paid') o.paidAt = Date.now()
+  })
+  if (updated && updated.status === next && FINAL.includes(next)) {
+    log('order.status', { order: orderId, status: next })
+    void notifyMerchant(orderId).catch((e: unknown) => logError('notify.failed', e, { order: orderId }))
+  }
+  return updated
+}
+
+/** Re-reads the payment from the provider (authoritative) and applies it. */
+export async function syncOrder(orderId: string): Promise<Order | null> {
+  const order = await getStore().get(orderId)
+  if (!order?.paymentId) return order
+  try {
+    const payment = await getProvider().getPayment(order.paymentId)
+    return await applyPayment(orderId, payment)
+  } catch (err) {
+    logError('sync.failed', err, { order: orderId })
+    await getStore().update(orderId, (o) => {
+      o.lastSyncAt = Date.now() // back off instead of hammering the provider on every poll
+    })
+    return order
+  }
+}
