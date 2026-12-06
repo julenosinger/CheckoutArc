@@ -15,7 +15,8 @@
   "include": [
     "./**/*.ts",
     "../shared/**/*.ts",
-    "../examples/**/*.ts"
+    "../examples/**/*.ts",
+    "../api/**/*.ts"
   ],
   "exclude": []
 }

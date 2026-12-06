@@ -9,7 +9,7 @@
  *  - reject timestamps more than 5 minutes away (replay protection)
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { WebhookSignatureError } from './types'
+import { WebhookSignatureError } from './types.js'
 
 const TOLERANCE_SECONDS = 5 * 60
 

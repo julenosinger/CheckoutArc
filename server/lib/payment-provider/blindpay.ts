@@ -12,10 +12,10 @@
  *     and the payer's `sender_amount` already includes every fee.
  *   - Amounts are integer minor units. API keys never leave the server.
  */
-import { config } from '../../config'
-import type { Instructions, PaymentMethod } from '../../../shared/types'
-import { normalizeBrTaxId, formatCuit, digitsOnly, normalizeCoPhone } from '../../../shared/validators'
-import { readSvixHeaders, verifySvix } from './svix'
+import { config } from '../../config.js'
+import type { Instructions, PaymentMethod } from '../../../shared/types.js'
+import { normalizeBrTaxId, formatCuit, digitsOnly, normalizeCoPhone } from '../../../shared/validators.js'
+import { readSvixHeaders, verifySvix } from './svix.js'
 import {
   ProviderError,
   type ParsedWebhookEvent,
@@ -25,7 +25,7 @@ import {
   type ProviderPaymentStatus,
   type ProviderQuote,
   type QuoteInput,
-} from './types'
+} from './types.js'
 
 const SENDER_CURRENCY: Record<PaymentMethod, string> = {
   pix: 'BRL',

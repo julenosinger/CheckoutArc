@@ -7,9 +7,9 @@
  * (order, quote), and once a payment exists the order's payment method is locked
  * (a payin cannot be cancelled).
  */
-import { AppError } from '../lib/errors'
-import { asString, json, rateLimit, readJson } from '../lib/http'
-import { createPayment, toPublic } from '../lib/orders'
+import { AppError } from '../lib/errors.js'
+import { asString, json, rateLimit, readJson } from '../lib/http.js'
+import { createPayment, toPublic } from '../lib/orders.js'
 
 export async function postCreatePayment(req: Request): Promise<Response> {
   rateLimit(req, 'payment', 12)

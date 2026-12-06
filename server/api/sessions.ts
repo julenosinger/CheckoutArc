@@ -8,11 +8,11 @@
  * Body: { amount_cents, reference, description?, success_url?, cancel_url?, customer_email?, metadata? }
  * Reply: { id, checkout_url, status, expires_at }
  */
-import { config } from '../config'
-import { AppError } from '../lib/errors'
-import { asString, hasBearer, json, rateLimit, readJson } from '../lib/http'
-import { createSession } from '../lib/orders'
-import type { Order } from '../lib/store'
+import { config } from '../config.js'
+import { AppError } from '../lib/errors.js'
+import { asString, hasBearer, json, rateLimit, readJson } from '../lib/http.js'
+import { createSession } from '../lib/orders.js'
+import type { Order } from '../lib/store/index.js'
 
 function checkoutUrl(req: Request, order: Order): string {
   const base = (process.env.CHECKOUT_PUBLIC_URL ?? new URL(req.url).origin).replace(/\/$/, '')

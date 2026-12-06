@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { signSvix, verifySvix } from './svix'
+import { signSvix, verifySvix } from './svix.js'
 
 const secret = `whsec_${Buffer.from('super-secret-test-key-0123456789').toString('base64')}`
 const body = JSON.stringify({ webhook_event: 'payin.complete', id: 'pi_000000000000', status: 'completed' })

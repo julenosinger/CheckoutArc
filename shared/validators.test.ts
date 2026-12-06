@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { isValidCnpj, isValidCpf, isValidCuit, normalizeBrTaxId, normalizeCoPhone } from './validators'
+import { isValidCnpj, isValidCpf, isValidCuit, normalizeBrTaxId, normalizeCoPhone } from './validators.js'
 
 describe('validators', () => {
   test('CPF check digits', () => {

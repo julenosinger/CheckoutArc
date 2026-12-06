@@ -42,7 +42,7 @@ export default function CheckoutPage() {
   const [order, setOrder] = useState<PublicOrder | null>(null)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const loadError = fetchError
-  const [country, setCountry] = useState(DEFAULT_COUNTRY)
+  const [country, setCountry] = useState('BR')
   const [detected, setDetected] = useState(false)
   const [langOverride, setLangOverride] = useState<Lang | null>(null)
   const [choice, setChoice] = useState<MethodChoice | null>(null)
@@ -201,9 +201,9 @@ export default function CheckoutPage() {
   if (loadError) {
     return (
       <Shell t={t} testMode={false}>
-        {loadError === 'network' ? (
+        {loadError !== 'order.notFound' ? (
           <section className={`${card} mx-auto max-w-md space-y-4 p-6 text-center`}>
-            <p className="text-sm text-ink/70">{errorText(t, 'network')}</p>
+            <p className="text-sm text-ink/70">{errorText(t, loadError)}</p>
             <button type="button" onClick={() => window.location.reload()} className="h-12 rounded-xl bg-brand px-6 font-semibold text-white">
               {t('btn.retry')}
             </button>

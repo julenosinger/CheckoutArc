@@ -1,22 +1,23 @@
 /**
- * LOCAL TEST PROVIDER. Moves no money and talks to nobody.
+ * TEST PROVIDER (demo mode). Moves no money and talks to nobody.
  *
- * It exists so the whole checkout (quote, instructions, signed webhook, status page,
- * merchant notification) can be exercised before BlindPay credentials exist.
- * It is selected only when BlindPay is not configured, is flagged `testMode` in the UI,
- * and the server refuses to start with it in production.
+ * It runs whenever BlindPay is not configured, so the whole checkout (quote, instructions, status page,
+ * merchant notification) works with zero credentials, locally and on Vercel. The UI shows a test-mode banner.
+ *
+ * It is STATELESS on purpose: quote and payment ids carry their own data and a payment's status is computed
+ * from how long ago it was created. That makes it safe on serverless, where consecutive requests can land on
+ * different instances.
  *
  * Behaviour mirrors the BlindPay development instance:
- *   - payments complete by themselves after a few seconds, via a REAL signed webhook
- *     delivered to /api/webhook (so signature verification is exercised too)
+ *   - a payment completes by itself a few seconds after it is created
  *   - US$666.00 ends "failed", US$777.00 ends "refunded"
- *   - card payments complete when the test card page is opened
- * Exchange rates below are fixed placeholders for development only.
+ * Exchange rates below are fixed placeholders. On a long-running server a real signed webhook is also delivered
+ * to /api/webhook so signature verification is exercised; on Vercel the payer's status polling does the job.
  */
-import { randomBytes } from 'node:crypto'
-import { config } from '../../config'
-import type { PaymentMethod } from '../../../shared/types'
-import { readSvixHeaders, signSvix, verifySvix } from './svix'
+import { createHash, randomBytes } from 'node:crypto'
+import { config } from '../../config.js'
+import type { PaymentMethod } from '../../../shared/types.js'
+import { readSvixHeaders, signSvix, verifySvix } from './svix.js'
 import type {
   ParsedWebhookEvent,
   PaymentProvider,
@@ -25,8 +26,8 @@ import type {
   ProviderPaymentStatus,
   ProviderQuote,
   QuoteInput,
-} from './types'
-import { ProviderError } from './types'
+} from './types.js'
+import { ProviderError } from './types.js'
 
 const DEV_RATES: Record<string, number> = { BRL: 5.334, MXN: 18, ARS: 1000, COP: 4000, USD: 1 }
 const CURRENCY: Record<PaymentMethod, string> = {
@@ -34,19 +35,30 @@ const CURRENCY: Record<PaymentMethod, string> = {
 }
 const AUTO_COMPLETE_MS = 8_000
 
-interface MockQuote {
-  id: string
-  amountCents: number
-  method: PaymentMethod
-  expiresAt: number
+const encode = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url')
+function decode<T>(s: string): T | null {
+  try {
+    return JSON.parse(Buffer.from(s, 'base64url').toString()) as T
+  } catch {
+    return null
+  }
+}
+
+interface QuoteData {
+  a: number // amount in USD cents the merchant receives
+  m: PaymentMethod
+  e: number // expires at (ms)
+}
+interface PaymentData {
+  a: number
+  m: PaymentMethod
+  t: number // created at (ms)
 }
 
 export class MockProvider implements PaymentProvider {
   readonly name = 'mock'
   readonly testMode = true
   private readonly secret = `whsec_${randomBytes(24).toString('base64')}`
-  private readonly quotes = new Map<string, MockQuote>()
-  private readonly payments = new Map<string, { status: ProviderPaymentStatus; method: PaymentMethod; amountCents: number; txHash: string | null }>()
   private readonly idem = new Map<string, string>()
 
   /** Same illustrative pricing for the quote and the estimate. */
@@ -65,15 +77,14 @@ export class MockProvider implements PaymentProvider {
   }
 
   createQuote(input: QuoteInput): Promise<ProviderQuote> {
-    const { senderAmount, senderCurrency: currency, rate } = this.price(input.amountCents, input.method)
-    const id = `qu_${randomBytes(6).toString('hex').slice(0, 12)}`
+    const { senderAmount, senderCurrency, rate } = this.price(input.amountCents, input.method)
     const expiresAt = Date.now() + 5 * 60_000
-    this.quotes.set(id, { id, amountCents: input.amountCents, method: input.method, expiresAt })
+    const data: QuoteData = { a: input.amountCents, m: input.method, e: expiresAt }
     return Promise.resolve({
-      id,
+      id: `qu_${encode(data)}`,
       expiresAt,
       senderAmount,
-      senderCurrency: currency,
+      senderCurrency,
       rate,
       receiverAmountCents: input.amountCents,
     })
@@ -83,34 +94,35 @@ export class MockProvider implements PaymentProvider {
     const existing = this.idem.get(input.idempotencyKey)
     if (existing) return this.getPayment(existing)
 
-    const quote = this.quotes.get(input.quoteId)
+    const quote = input.quoteId.startsWith('qu_') ? decode<QuoteData>(input.quoteId.slice(3)) : null
     if (!quote) return Promise.reject(new ProviderError('unknown quote', 'payments.rejected', 400))
-    if (quote.expiresAt < Date.now()) return Promise.reject(new ProviderError('quote expired', 'quote.expired', 409))
+    if (quote.e < Date.now()) return Promise.reject(new ProviderError('quote expired', 'quote.expired', 409))
 
-    const id = `pi_${randomBytes(6).toString('hex').slice(0, 12)}`
-    this.payments.set(id, { status: 'processing', method: quote.method, amountCents: quote.amountCents, txHash: null })
+    const id = `pi_${encode({ a: quote.a, m: quote.m, t: Date.now() } satisfies PaymentData)}`
     this.idem.set(input.idempotencyKey, id)
-    void this.deliver('payin.new', id)
-    if (quote.method !== 'card') setTimeout(() => void this.finish(id), AUTO_COMPLETE_MS)
+    // Long-running server only: also deliver real signed webhooks. On Vercel, status polling completes the order.
+    if (!process.env.VERCEL) {
+      void this.deliver('payin.new', id)
+      setTimeout(() => void this.deliver('payin.complete', id), AUTO_COMPLETE_MS + 200)
+    }
     return this.getPayment(id)
   }
 
   getPayment(paymentId: string): Promise<ProviderPayment> {
-    const p = this.payments.get(paymentId)
+    const p = paymentId.startsWith('pi_') ? decode<PaymentData>(paymentId.slice(3)) : null
     if (!p) return Promise.reject(new ProviderError('unknown payment', 'payments.rejected', 404))
+    const status = this.statusOf(p)
     return Promise.resolve({
       id: paymentId,
-      status: p.status,
-      instructions: instructionsFor(paymentId, p.method),
-      txHash: p.txHash,
+      status,
+      instructions: instructionsFor(paymentId, p.m),
+      txHash: status === 'completed' ? `0x${createHash('sha256').update(paymentId).digest('hex')}` : null,
     })
   }
 
-  /** Test card page calls this (GET /api/mock/card/:id). */
-  completeCard(paymentId: string): boolean {
-    if (!this.payments.has(paymentId)) return false
-    void this.finish(paymentId)
-    return true
+  /** True when the id was issued by this provider (used by the test card page). */
+  knows(paymentId: string): boolean {
+    return paymentId.startsWith('pi_') && decode<PaymentData>(paymentId.slice(3)) !== null
   }
 
   parseWebhook(rawBody: string, headers: Headers): ParsedWebhookEvent {
@@ -122,19 +134,16 @@ export class MockProvider implements PaymentProvider {
     return { id: h.id as string, type, kind, paymentId: payload.id ?? null, status: payload.status ?? null }
   }
 
-  private async finish(id: string): Promise<void> {
-    const p = this.payments.get(id)
-    if (!p || p.status !== 'processing') return
-    p.status = p.amountCents === 66600 ? 'failed' : p.amountCents === 77700 ? 'refunded' : 'completed'
-    if (p.status === 'completed') p.txHash = `0x${randomBytes(32).toString('hex')}`
-    await this.deliver('payin.complete', id)
+  private statusOf(p: PaymentData): ProviderPaymentStatus {
+    if (Date.now() - p.t < AUTO_COMPLETE_MS) return 'processing'
+    return p.a === 66600 ? 'failed' : p.a === 77700 ? 'refunded' : 'completed'
   }
 
-  /** Sends a genuinely signed webhook to our own endpoint. */
+  /** Sends a genuinely signed webhook to our own endpoint (local server only). */
   private async deliver(event: string, id: string): Promise<void> {
-    const p = this.payments.get(id)
+    const p = decode<PaymentData>(id.slice(3))
     if (!p) return
-    const body = JSON.stringify({ webhook_event: event, id, status: p.status })
+    const body = JSON.stringify({ webhook_event: event, id, status: this.statusOf(p) })
     const msgId = `msg_${randomBytes(8).toString('hex')}`
     const ts = String(Math.floor(Date.now() / 1000))
     try {
@@ -157,7 +166,8 @@ export class MockProvider implements PaymentProvider {
 function instructionsFor(id: string, method: PaymentMethod): ProviderPayment['instructions'] {
   switch (method) {
     case 'pix':
-      return { kind: 'pix', code: '<development>' }
+      // A clearly fake code: scannable as a QR for the demo, but not payable at any bank.
+      return { kind: 'pix', code: `TESTE-NAO-PAGAVEL-ESTOCKMERGE-${id.slice(3, 15)}` }
     case 'spei':
       return { kind: 'spei', clabe: '014027000000000008' }
     case 'transfers':

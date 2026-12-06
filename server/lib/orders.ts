@@ -4,15 +4,16 @@
  * and never moves an order out of a final status.
  */
 import { randomBytes } from 'node:crypto'
-import { config } from '../config'
-import { isKnownCountry, methodsFor } from '../../shared/countries'
-import type { OrderStatus, PaymentMethod, PayerInput, PublicOrder } from '../../shared/types'
-import { isValidCuit, isValidEmail, normalizeBrTaxId, normalizeCoPhone, digitsOnly } from '../../shared/validators'
-import { AppError } from './errors'
-import { log, logError } from './log'
-import { notifyMerchant } from './notify'
-import { getProvider, ProviderError, type ProviderEstimate, type ProviderPayment, type ProviderPaymentStatus } from './payment-provider'
-import { getStore, type Order } from './store'
+import { config } from '../config.js'
+import { isKnownCountry, methodsFor } from '../../shared/countries.js'
+import type { OrderStatus, PaymentMethod, PayerInput, PublicOrder } from '../../shared/types.js'
+import { isValidCuit, isValidEmail, normalizeBrTaxId, normalizeCoPhone, digitsOnly } from '../../shared/validators.js'
+import { background } from './background.js'
+import { AppError } from './errors.js'
+import { log, logError } from './log.js'
+import { notifyMerchant } from './notify.js'
+import { getProvider, ProviderError, type ProviderEstimate, type ProviderPayment, type ProviderPaymentStatus } from './payment-provider/index.js'
+import { getStore, type Order } from './store/index.js'
 
 const FINAL: OrderStatus[] = ['paid', 'failed', 'refunded']
 const SYNC_MIN_INTERVAL_MS = 15_000
@@ -138,7 +139,7 @@ export async function getOrderForClient(id: string): Promise<Order> {
   let order = await getStore().get(id)
   if (!order) throw new AppError(404, 'order.notFound')
   if (order.status === 'open' && order.expiresAt < Date.now()) order = (await expireOrder(order.id)) ?? order
-  if (order.status === 'processing' && order.paymentId && Date.now() - order.lastSyncAt > SYNC_MIN_INTERVAL_MS) {
+  if (order.status === 'processing' && order.paymentId && Date.now() - order.lastSyncAt > (getProvider().testMode ? 0 : SYNC_MIN_INTERVAL_MS)) {
     order = (await syncOrder(order.id)) ?? order
   }
   return order
@@ -152,7 +153,7 @@ export async function expireOrder(id: string): Promise<Order | null> {
   })
   if (updated?.status === 'expired') {
     log('order.expired', { order: id })
-    void notifyMerchant(id).catch((e: unknown) => logError('notify.failed', e, { order: id }))
+    background('notify', notifyMerchant(id))
   }
   return updated
 }
@@ -331,7 +332,7 @@ export async function applyPayment(orderId: string, payment: Pick<ProviderPaymen
   })
   if (updated && updated.status === next && FINAL.includes(next)) {
     log('order.status', { order: orderId, status: next })
-    void notifyMerchant(orderId).catch((e: unknown) => logError('notify.failed', e, { order: orderId }))
+    background('notify', notifyMerchant(orderId))
   }
   return updated
 }

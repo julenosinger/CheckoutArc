@@ -3,7 +3,7 @@
  * Bun loads .env automatically. Secrets stay on the server: nothing here is
  * ever sent to the browser except the public subset returned by /api/config.
  */
-import type { PaymentMethod } from '../shared/types'
+import type { PaymentMethod } from '../shared/types.js'
 
 const env = process.env
 const list = (v: string | undefined, fallback: string[]): string[] =>
@@ -43,6 +43,8 @@ export const config = {
   merchantApiKey: env.MERCHANT_API_KEY ?? '',
   /** Bearer token for /admin. Admin API is disabled when empty. */
   adminToken: env.ADMIN_TOKEN ?? '',
+  /** Vercel Cron sends this as a Bearer token to /api/cron/expire. Cron is refused when empty. */
+  cronSecret: env.CRON_SECRET ?? '',
   /** Where we POST signed payment results (the main app). Optional. */
   merchantWebhookUrl: env.MERCHANT_WEBHOOK_URL ?? '',
   merchantWebhookSecret: env.MERCHANT_WEBHOOK_SECRET ?? '',
@@ -57,14 +59,22 @@ export const config = {
   databaseUrl: env.DATABASE_URL ?? '',
   provider,
   blindpay,
-  /** Dev-only helper endpoint that creates sessions without the merchant key. Never on in production. */
-  devSessions: !isProd && env.ENABLE_DEV_SESSIONS !== 'false',
+  /**
+   * Demo orders: `/` opens a sample order when no session is given. Always on in demo mode (test provider, no
+   * money can move). With real BlindPay credentials in production it needs ENABLE_DEV_SESSIONS=true, which is meant
+   * for a deployment on a BlindPay DEVELOPMENT instance: never enable it with live credentials.
+   */
+  devSessions: provider === 'mock' ? env.ENABLE_DEV_SESSIONS !== 'false' : isProd ? env.ENABLE_DEV_SESSIONS === 'true' : env.ENABLE_DEV_SESSIONS !== 'false',
 }
 
+/**
+ * Demo mode (no BlindPay credentials) needs nothing. As soon as BlindPay is the provider in production,
+ * everything money-related must be configured, otherwise the server refuses to run half-configured.
+ */
 export function assertProductionConfig(): void {
-  if (!config.isProd) return
+  if (!config.isProd || config.provider !== 'blindpay') return
   const problems: string[] = []
-  if (config.provider !== 'blindpay' || !blindpayReady) problems.push('BLINDPAY_API_KEY, BLINDPAY_INSTANCE_ID and BLINDPAY_BLOCKCHAIN_WALLET_ID are required')
+  if (!blindpayReady) problems.push('BLINDPAY_API_KEY, BLINDPAY_INSTANCE_ID and BLINDPAY_BLOCKCHAIN_WALLET_ID are required')
   if (!blindpay.webhookSecret) problems.push('BLINDPAY_WEBHOOK_SECRET is required')
   if (!config.merchantApiKey) problems.push('MERCHANT_API_KEY is required')
   if (!config.databaseUrl) problems.push('DATABASE_URL is required (orders must survive restarts)')

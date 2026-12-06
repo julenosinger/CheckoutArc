@@ -1,5 +1,5 @@
-import type { OrderStatus } from '../../../shared/types'
-import type { Order, Store, WebhookLog } from './types'
+import type { OrderStatus } from '../../../shared/types.js'
+import type { Order, Store, WebhookLog } from './types.js'
 
 /** In-memory store for local development and tests. Data is lost on restart. */
 export class MemoryStore implements Store {

@@ -67,6 +67,35 @@ US$777.00 ends refunded). It refuses to start in production.
    The signing secret is appended to `.env` as `BLINDPAY_WEBHOOK_SECRET` and never printed.
 6. Set `MERCHANT_API_KEY`, `ADMIN_TOKEN`, `DATABASE_URL`, `CHECKOUT_PUBLIC_URL`, restart, and pay one order per method.
 
+## Deploy on Vercel
+
+**It works with no variables at all.** Without BlindPay credentials the deployment runs in demo mode: `/` opens a sample order and the full flow runs with the test provider (a test-mode banner is shown, no money moves, the PIX code is a clearly fake one). For a reliable demo add `DATABASE_URL` (a free Neon or Supabase database), because without it orders live in the memory of one serverless instance and can be lost between requests.
+
+The repo is ready as is: Vercel builds the Vite app as static files and serves every `/api/*` route from one function
+(`api/[...path].ts`, same code as the local server). `vercel.json` already sets the SPA fallback, security headers,
+a 60 s function limit and a daily cron.
+
+1. Create a PostgreSQL database (Supabase or Neon) and copy its **pooled** connection string. Orders cannot live in memory on Vercel.
+2. Import the repository in Vercel (framework: Vite, no overrides needed).
+3. Add these environment variables (Production, and Preview if you want previews to work), never with a `VITE_` prefix:
+   `DATABASE_URL`, `MERCHANT_API_KEY`, `ADMIN_TOKEN`, `CRON_SECRET`, `CHECKOUT_PUBLIC_URL` (your final https URL),
+   `ALLOWED_REDIRECT_HOSTS`, `SETTLEMENT_TOKEN`, `BLINDPAY_API_KEY`, `BLINDPAY_INSTANCE_ID`, `BLINDPAY_BLOCKCHAIN_WALLET_ID`,
+   `BLINDPAY_WEBHOOK_SECRET`, and `MERCHANT_WEBHOOK_URL` / `MERCHANT_WEBHOOK_SECRET` for results sent to the main app.
+4. Deploy, then register the webhook against the real URL:
+   `bun run setup:blindpay -- webhook --url https://<your-domain>/api/webhook` and put the printed secret in `BLINDPAY_WEBHOOK_SECRET`
+   (redeploy after changing variables).
+5. Add the custom domain (for example `checkout.estockmerge.com`) and point `CHECKOUT_PUBLIC_URL` at it.
+6. Check `https://<your-domain>/api/health`: it must answer `{"provider":"blindpay","store":"postgres"}`.
+
+Good to know:
+- Once BlindPay is configured (the three `BLINDPAY_*` ids), the app switches to real payments and refuses to run without a database, a merchant key and the webhook secret (the function answers 500 and logs what is missing).
+- With real BlindPay credentials, `/` without a `session` shows "checkout not found": real checkouts come from `POST /api/sessions`. To keep a sample order at `/` on a deployment that uses a BlindPay **development** instance, set `ENABLE_DEV_SESSIONS=true` (never with live credentials).
+- If the page shows a server error instead, the function is missing variables: open `/api/health` and the function logs in Vercel.
+- Merchant notifications run after the response with `waitUntil` and retry for about 40 s; if the main app was down longer, use "resend" in `/admin`.
+- Abandoned sessions are expired by the cron in `vercel.json`. Hobby plans allow one run per day; sessions also expire when a payer opens them.
+- Rate limiting is per function instance. For strict limits put Vercel's firewall rate limiting in front of `/api/quote` and `/api/create-payment`.
+- Card payments, Pix and every other rail behave exactly as locally; the payer's country comes from Vercel's `x-vercel-ip-country` header.
+
 ## 3. Call the checkout from the main app
 
 Server side only (see `examples/create-checkout-session.ts`):
@@ -85,7 +114,7 @@ To receive it, set `MERCHANT_WEBHOOK_URL` and `MERCHANT_WEBHOOK_SECRET` on the c
 `X-Checkout-Signature` header in the main app (`examples/verify-checkout-webhook.ts`). Events:
 `checkout.session.completed`, `.payment_failed`, `.refunded`, `.expired`. Delivery is retried and logged; `/admin` can resend it.
 
-Subdomain deploy: serve this app on `checkout.estockmerge.com` (`bun run build`, then `bun run start` serves API and UI).
+Subdomain deploy: use Vercel (above), or self-host with `bun run build` then `bun run start`, which serves API and UI.
 Behind Vercel or Cloudflare the payer's country is read from the platform's geo header; otherwise the browser language
 region is used, and the payer can always pick the country manually.
 
@@ -111,7 +140,10 @@ a merchant key, BlindPay credentials and the webhook secret.
 ## Layout
 
 ```
-server/index.ts                        API server (routes, static files)
+server/app.ts                          request handler shared by every runtime (routes)
+server/index.ts                        local / self-hosted Bun server (static files, sweeper)
+api/[...path].ts                       Vercel function entry
+vercel.json                            Vercel config (SPA fallback, headers, cron)
 server/api/                            sessions, checkout (quote, order), create-payment, webhook, admin
 server/lib/payment-provider/           provider interface, BlindPay, local test provider, webhook signature check
 server/lib/store/                      PostgreSQL store and in-memory store

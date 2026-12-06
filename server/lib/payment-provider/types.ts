@@ -3,8 +3,8 @@
  * so swapping BlindPay for dLocal (or adding a second provider) means writing
  * one new file that implements `PaymentProvider`.
  */
-import type { Instructions, PayerInput, PaymentMethod } from '../../../shared/types'
-import type { SettlementToken } from '../../config'
+import type { Instructions, PayerInput, PaymentMethod } from '../../../shared/types.js'
+import type { SettlementToken } from '../../config.js'
 
 export type ProviderPaymentStatus = 'processing' | 'on_hold' | 'completed' | 'failed' | 'refunded'
 

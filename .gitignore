@@ -10,3 +10,5 @@ console.jsonl
 contracts/out
 contracts/cache
 *.tsbuildinfo
+.tmp-vc
+.vercel

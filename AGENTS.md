@@ -11,8 +11,8 @@ Standalone checkout for estockmerge.com. Payers use local methods (Pix, TED, SPE
 ## Tech Stack
 
 - Frontend: React 18, Vite, TypeScript, Tailwind (Arc Light design: Space Grotesk + DM Sans, navy `ink`, warm `canvas`). pt/es/en copy in `src/lib/i18n.ts`.
-- Backend: Bun HTTP server in `server/` (port 3001). Vite proxies `/api` to it. Start both with `bun run dev`.
-- Storage: PostgreSQL via `Bun.sql` (`DATABASE_URL`), in-memory fallback for development.
+- Backend: `server/` (port 3001 locally via Bun, Vercel function in production). Vite proxies `/api` to it. Start both with `bun run dev`.
+- Storage: PostgreSQL via the `postgres` driver (`DATABASE_URL`), in-memory fallback for development.
 - Provider: `server/lib/payment-provider/` (interface, `blindpay.ts`, `mock.ts`). The mock provider is the default without BlindPay credentials and is refused in production.
 - No wallet connection in the UI (fiat checkout), so wagmi providers were removed from `src/main.tsx`.
 
@@ -26,6 +26,10 @@ Standalone checkout for estockmerge.com. Payers use local methods (Pix, TED, SPE
 - `docs/SETUP.md`: full setup and integration guide.
 
 ## Decisions
+
+- Demo mode: with no BlindPay credentials (even in production/Vercel) the stateless test provider runs and `/` opens a sample order. The test provider encodes quote and payment data in its ids and computes status from elapsed time, so it works across serverless instances.
+
+- Vercel: `api/[...path].ts` wraps `server/app.ts` (runtime-neutral). Server and shared code use `.js` import specifiers so the compiled output runs on plain Node. No Bun-only APIs outside `server/index.ts`. Postgres uses the `postgres` driver. Background work goes through `server/lib/background.ts` (`waitUntil`). Cron: `/api/cron/expire`.
 
 - `/` is the checkout itself. In development (no `session` param) it creates a demo order via `/api/dev/session`; there is no separate test-order page.
 

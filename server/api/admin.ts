@@ -5,13 +5,13 @@
  *   POST /api/admin/orders/:id/sync     re-read the payment from the provider
  *   POST /api/admin/orders/:id/resend   re-send the merchant notification
  */
-import { config } from '../config'
-import type { OrderStatus } from '../../shared/types'
-import { AppError } from '../lib/errors'
-import { hasBearer, json, rateLimit } from '../lib/http'
-import { resendMerchantNotification } from '../lib/notify'
-import { syncOrder } from '../lib/orders'
-import { getStore, type Order } from '../lib/store'
+import { config } from '../config.js'
+import type { OrderStatus } from '../../shared/types.js'
+import { AppError } from '../lib/errors.js'
+import { hasBearer, json, rateLimit } from '../lib/http.js'
+import { resendMerchantNotification } from '../lib/notify.js'
+import { syncOrder } from '../lib/orders.js'
+import { getStore, type Order } from '../lib/store/index.js'
 
 function guard(req: Request): void {
   rateLimit(req, 'admin', 120)

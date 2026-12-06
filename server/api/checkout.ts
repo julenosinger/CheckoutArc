@@ -3,10 +3,10 @@
  *   GET  /api/orders/:id   status of an order (also lazily reconciles with the provider)
  *   POST /api/quote        price a payment method (quote valid ~5 min)
  */
-import type { PayerInput, PaymentMethod } from '../../shared/types'
-import { AppError } from '../lib/errors'
-import { asString, json, rateLimit, readJson } from '../lib/http'
-import { createQuote, estimateOrder, getOrderForClient, toPublic } from '../lib/orders'
+import type { PayerInput, PaymentMethod } from '../../shared/types.js'
+import { AppError } from '../lib/errors.js'
+import { asString, json, rateLimit, readJson } from '../lib/http.js'
+import { createQuote, estimateOrder, getOrderForClient, toPublic } from '../lib/orders.js'
 
 export async function getOrder(req: Request, id: string): Promise<Response> {
   rateLimit(req, 'order', 240)

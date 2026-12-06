@@ -57,8 +57,7 @@ function QrSkeleton({ busy, label }: { busy: boolean; label: string }) {
  */
 export function PixDetails({ order, t, quoteRemainingMs, generating }: Props) {
   const [copied, setCopied] = useState(false)
-  const code = order.instructions?.kind === 'pix' && !order.instructions.code.startsWith('<') ? order.instructions.code : null
-  const testPlaceholder = order.instructions?.kind === 'pix' && order.instructions.code.startsWith('<')
+  const code = order.instructions?.kind === 'pix' ? order.instructions.code : null
 
   const copy = async () => {
     if (!code) return
@@ -110,8 +109,8 @@ export function PixDetails({ order, t, quoteRemainingMs, generating }: Props) {
           </button>
         </div>
 
-        {testPlaceholder && <p className="mt-3 rounded-xl bg-field px-4 py-3 text-xs text-ink/60 text-pretty">{t('pay.testCode')}</p>}
-        {!code && !testPlaceholder && <p className="mt-3 text-center text-xs text-ink/50 text-pretty">{t('details.pix.placeholder')}</p>}
+        {code && order.testMode && <p className="mt-3 rounded-xl bg-field px-4 py-3 text-xs text-ink/60 text-pretty">{t('pay.testCode')}</p>}
+        {!code && <p className="mt-3 text-center text-xs text-ink/50 text-pretty">{t('details.pix.placeholder')}</p>}
 
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink/60">
           {quoteRemainingMs !== null && !code && (

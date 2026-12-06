@@ -9,11 +9,11 @@
  *  4. A non-2xx answer makes the provider retry, which covers the race where the "completed"
  *     webhook arrives before we stored the payment id.
  */
-import { log, logError } from '../lib/log'
-import { json } from '../lib/http'
-import { applyPayment } from '../lib/orders'
-import { getProvider, WebhookSignatureError, type ProviderPayment } from '../lib/payment-provider'
-import { getStore } from '../lib/store'
+import { log, logError } from '../lib/log.js'
+import { json } from '../lib/http.js'
+import { applyPayment } from '../lib/orders.js'
+import { getProvider, WebhookSignatureError, type ProviderPayment } from '../lib/payment-provider/index.js'
+import { getStore } from '../lib/store/index.js'
 
 export async function handleWebhook(req: Request): Promise<Response> {
   const raw = await req.text()

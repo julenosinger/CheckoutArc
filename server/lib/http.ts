@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
-import { AppError } from './errors'
-import { logError } from './log'
-import { ProviderError } from './payment-provider'
+import { AppError } from './errors.js'
+import { logError } from './log.js'
+import { ProviderError } from './payment-provider/index.js'
 
 export function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

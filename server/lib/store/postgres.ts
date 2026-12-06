@@ -1,6 +1,6 @@
-import { SQL } from 'bun'
-import type { OrderStatus } from '../../../shared/types'
-import type { Order, Store, WebhookLog } from './types'
+import postgres from 'postgres'
+import type { OrderStatus } from '../../../shared/types.js'
+import type { Order, Store, WebhookLog } from './types.js'
 
 interface OrderRow {
   data: Order | string
@@ -16,16 +16,25 @@ interface EventRow {
 const parse = (row: OrderRow): Order => (typeof row.data === 'string' ? (JSON.parse(row.data) as Order) : row.data)
 
 /**
- * PostgreSQL store (works with Supabase too: use its connection string as DATABASE_URL).
- * The full order lives in a JSONB column; hot lookups (status, payment id, reference)
- * are indexed columns kept in sync on every write.
+ * PostgreSQL store, built on the `postgres` driver so it runs on Bun and on Vercel's Node runtime.
+ * Works with Supabase and Neon: use the POOLED connection string as DATABASE_URL.
+ * The full order lives in a JSONB column; hot lookups (status, payment id, reference) are indexed columns
+ * kept in sync on every write.
  */
 export class PostgresStore implements Store {
   readonly kind = 'postgres'
-  private readonly sql: SQL
+  private readonly sql: postgres.Sql
 
   constructor(url: string) {
-    this.sql = new SQL(url)
+    this.sql = postgres(url, {
+      // Serverless instances open their own connections: keep the pool small and let idle ones go.
+      max: Number(process.env.DATABASE_POOL_MAX ?? 3),
+      idle_timeout: 20,
+      connect_timeout: 15,
+      // Transaction-mode poolers (Supabase :6543, PgBouncer) do not support prepared statements.
+      prepare: false,
+      onnotice: () => undefined, // "relation already exists, skipping" from CREATE ... IF NOT EXISTS
+    })
   }
 
   async init(): Promise<void> {
@@ -60,14 +69,14 @@ export class PostgresStore implements Store {
   }
 
   async get(id: string): Promise<Order | null> {
-    const rows = (await this.sql`SELECT data FROM orders WHERE id = ${id}`) as OrderRow[]
+    const rows = await this.sql<OrderRow[]>`SELECT data FROM orders WHERE id = ${id}`
     return rows[0] ? parse(rows[0]) : null
   }
 
   async update(id: string, fn: (order: Order) => Order | void): Promise<Order | null> {
-    // Row lock: a webhook and a status poll can race on the same order.
-    return (await this.sql.begin(async (tx) => {
-      const rows = (await tx`SELECT data FROM orders WHERE id = ${id} FOR UPDATE`) as OrderRow[]
+    // Row lock: a webhook and a status poll can race on the same order, even across serverless instances.
+    const result = await this.sql.begin(async (tx) => {
+      const rows = await tx<OrderRow[]>`SELECT data FROM orders WHERE id = ${id} FOR UPDATE`
       if (!rows[0]) return null
       const draft = parse(rows[0])
       const next = fn(draft) ?? draft
@@ -77,32 +86,33 @@ export class PostgresStore implements Store {
                data = ${JSON.stringify(next)}::jsonb, updated_at = ${next.updatedAt}
          WHERE id = ${id}`
       return next
-    })) as Order | null
+    })
+    return result as Order | null
   }
 
   async findByPayment(paymentId: string): Promise<Order | null> {
-    const rows = (await this.sql`SELECT data FROM orders WHERE payment_id = ${paymentId} LIMIT 1`) as OrderRow[]
+    const rows = await this.sql<OrderRow[]>`SELECT data FROM orders WHERE payment_id = ${paymentId} LIMIT 1`
     return rows[0] ? parse(rows[0]) : null
   }
 
   async findByReference(reference: string): Promise<Order | null> {
-    const rows = (await this.sql`SELECT data FROM orders WHERE reference = ${reference} ORDER BY created_at DESC LIMIT 1`) as OrderRow[]
+    const rows = await this.sql<OrderRow[]>`SELECT data FROM orders WHERE reference = ${reference} ORDER BY created_at DESC LIMIT 1`
     return rows[0] ? parse(rows[0]) : null
   }
 
   async list(opts: { limit: number; status?: OrderStatus }): Promise<Order[]> {
-    const rows = (opts.status
-      ? await this.sql`SELECT data FROM orders WHERE status = ${opts.status} ORDER BY created_at DESC LIMIT ${opts.limit}`
-      : await this.sql`SELECT data FROM orders ORDER BY created_at DESC LIMIT ${opts.limit}`) as OrderRow[]
+    const rows = opts.status
+      ? await this.sql<OrderRow[]>`SELECT data FROM orders WHERE status = ${opts.status} ORDER BY created_at DESC LIMIT ${opts.limit}`
+      : await this.sql<OrderRow[]>`SELECT data FROM orders ORDER BY created_at DESC LIMIT ${opts.limit}`
     return rows.map(parse)
   }
 
   async recordEvent(e: WebhookLog): Promise<boolean> {
-    const rows = (await this.sql`
+    const rows = await this.sql<{ id: string }[]>`
       INSERT INTO webhook_events (id, type, payment_id, outcome, received_at)
       VALUES (${e.id}, ${e.type}, ${e.paymentId}, ${e.outcome}, ${e.receivedAt})
       ON CONFLICT (id) DO NOTHING
-      RETURNING id`) as { id: string }[]
+      RETURNING id`
     return rows.length > 0
   }
 
@@ -111,7 +121,7 @@ export class PostgresStore implements Store {
   }
 
   async listEvents(limit: number): Promise<WebhookLog[]> {
-    const rows = (await this.sql`SELECT id, type, payment_id, outcome, received_at FROM webhook_events ORDER BY received_at DESC LIMIT ${limit}`) as EventRow[]
+    const rows = await this.sql<EventRow[]>`SELECT id, type, payment_id, outcome, received_at FROM webhook_events ORDER BY received_at DESC LIMIT ${limit}`
     return rows.map((r) => ({ id: r.id, type: r.type, paymentId: r.payment_id, outcome: r.outcome, receivedAt: Number(r.received_at) }))
   }
 }

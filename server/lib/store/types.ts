@@ -1,4 +1,4 @@
-import type { Instructions, OrderStatus, PaymentMethod, PublicQuote } from '../../../shared/types'
+import type { Instructions, OrderStatus, PaymentMethod, PublicQuote } from '../../../shared/types.js'
 
 export interface MerchantDelivery {
   at: number

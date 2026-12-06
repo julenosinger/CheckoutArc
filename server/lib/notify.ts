@@ -6,9 +6,9 @@
  * keyed with MERCHANT_WEBHOOK_SECRET. The main app must verify it (see examples/verify-checkout-webhook.ts).
  */
 import { createHmac } from 'node:crypto'
-import { config } from '../config'
-import { log, logError } from './log'
-import { getStore, type Order } from './store'
+import { config } from '../config.js'
+import { log, logError } from './log.js'
+import { getStore, type Order } from './store/index.js'
 
 const EVENT_BY_STATUS: Record<string, string> = {
   paid: 'checkout.session.completed',
