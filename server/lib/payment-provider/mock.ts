@@ -100,8 +100,10 @@ export class MockProvider implements PaymentProvider {
 
     const id = `pi_${encode({ a: quote.a, m: quote.m, t: Date.now() } satisfies PaymentData)}`
     this.idem.set(input.idempotencyKey, id)
-    // Long-running server only: also deliver real signed webhooks. On Vercel, status polling completes the order.
-    if (!process.env.VERCEL) {
+    // Long-running server only: also deliver real signed webhooks (local Bun dev).
+    // On serverless (Vercel, Cloudflare Workers) the payer's status polling does the job.
+    const onServerless = Boolean(process.env.VERCEL) || typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair !== 'undefined'
+    if (!onServerless) {
       void this.deliver('payin.new', id)
       setTimeout(() => void this.deliver('payin.complete', id), AUTO_COMPLETE_MS + 200)
     }

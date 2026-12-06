@@ -59,3 +59,31 @@ Create a session from your server, then redirect the customer to the returned `c
 ## Deploying to Vercel
 
 The repository is ready to import in Vercel (`vercel.json` included). Step by step, with the variables to set: [docs/SETUP.md](docs/SETUP.md#deploy-on-vercel).
+
+## Deploying to Cloudflare
+
+The repository is also ready for Cloudflare Workers (single Worker serves the Vite SPA and the `/api/*` routes,
+with **D1** for storage). It works in demo mode with no credentials, exactly like Vercel.
+
+```bash
+bun install
+bun run build                     # builds the frontend into dist/
+bunx wrangler d1 create checkout-arc-db   # once; copy the database_id into wrangler.jsonc
+bun run cf:db:migrate             # apply migrations/ to the remote D1 database
+bun run cf:deploy                 # deploy the Worker
+```
+
+What was adapted for Cloudflare (see the diff):
+
+- `worker/index.ts` — Worker entry: serves static assets and forwards `/api/*` to `server/app.ts`.
+- `server/lib/store/d1.ts` — new D1 store (SQLite) behind the same `Store` interface, with optimistic
+  concurrency in place of Postgres' `SELECT ... FOR UPDATE`.
+- `server/lib/background.ts` — `ctx.waitUntil` via `AsyncLocalStorage` instead of `@vercel/functions`.
+- `server/lib/store/postgres.ts` — `postgres` is imported lazily so it stays out of the Worker bundle.
+- `wrangler.jsonc` — assets, D1 binding, `nodejs_compat` (+ `nodejs_compat_populate_process_env` so
+  `process.env` sees vars/secrets), and a daily cron replacing Vercel's.
+
+Environment variables are set with `wrangler secret put <NAME>` (secrets) or in `wrangler.jsonc` `vars`
+(non-secret). The same variables as Vercel apply (`BLINDPAY_*`, `MERCHANT_API_KEY`, `ADMIN_TOKEN`,
+`CRON_SECRET`, `MERCHANT_WEBHOOK_URL`/`SECRET`, `SETTLEMENT_TOKEN`, `ALLOWED_REDIRECT_HOSTS`, ...) — just
+leave `DATABASE_URL` unset, since D1 is used instead.

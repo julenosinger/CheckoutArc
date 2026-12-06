@@ -12,3 +12,4 @@ contracts/cache
 *.tsbuildinfo
 .tmp-vc
 .vercel
+.wrangler
