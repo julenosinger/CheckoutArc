@@ -1,7 +1,7 @@
 /**
  * One-time BlindPay setup helpers (run from your machine or CI, never from the browser).
  *
- *   bun run setup:blindpay -- wallet  --customer re_xxx --network base --address 0xYourMerchantWallet --yes
+ *   bun run setup:blindpay -- wallet  --customer re_xxx --network arc --address 0xYourMerchantWallet --yes
  *   bun run setup:blindpay -- webhook --url https://checkout.estockmerge.com/api/webhook
  *
  * Prerequisites (done once in the BlindPay dashboard, https://app.blindpay.com):
@@ -10,6 +10,8 @@
  *   3. Put BLINDPAY_API_KEY and BLINDPAY_INSTANCE_ID in .env.
  *
  * `wallet` registers the merchant's USDC destination and prints BLINDPAY_BLOCKCHAIN_WALLET_ID.
+ * `--network` is the settlement network, whatever BlindPay accepts for your instance. For USDC on Arc use
+ * `arc` (mainnet) or `arc_testnet` (development); Base, Polygon, Ethereum and Arbitrum work the same way.
  * `webhook` registers the checkout's webhook endpoint and appends the signing secret to .env
  * (the secret is never printed).
  */
@@ -53,7 +55,7 @@ async function main(): Promise<void> {
     const customer = arg('customer')
     const network = arg('network')
     const address = arg('address')
-    if (!customer || !network || !address) throw new Error('Usage: wallet --customer re_xxx --network base|polygon|... --address 0x... --yes')
+    if (!customer || !network || !address) throw new Error('Usage: wallet --customer re_xxx --network base|polygon|arc|arc_testnet|... --address 0x... --yes')
     if (!process.argv.includes('--yes')) {
       throw new Error(`Funds will be sent to ${address} on ${network} and cannot be recovered if the address is wrong. Re-run with --yes after double-checking it.`)
     }

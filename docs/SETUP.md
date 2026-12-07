@@ -21,9 +21,14 @@ BlindPay is fully documented and covers the LATAM rails you asked for. The provi
 Card payments are billed in USD and completed on BlindPay's **hosted card page** (the payer is sent there, card data never
 touches this site). This is the PCI-safe path BlindPay documents; there is no embedded card form.
 
-Settlement networks: any EVM network BlindPay supports for your instance (Base, Polygon, Ethereum, Arbitrum, ...).
+Settlement networks: any EVM network BlindPay supports for your instance (Base, Polygon, Ethereum, Arbitrum, ...),
+including the **Arc** network — `arc` on mainnet, `arc_testnet` on a development instance.
 The payin endpoint used here is the EVM one, so **Solana is not wired**.
 Settlement token: `SETTLEMENT_TOKEN` (`USDC`, `USDT`; `USDB` on a development instance). EURC is not offered by BlindPay payins.
+
+The settlement network is chosen once, when the wallet is registered (step 4 below), and is carried by the
+`BLINDPAY_BLOCKCHAIN_WALLET_ID`. Payment creation, quotes and webhooks use only that wallet id, so settling on
+Arc is just a wallet registration — nothing else in the checkout changes.
 
 ## Checkout page
 
@@ -57,7 +62,11 @@ US$777.00 ends refunded). It refuses to start in production.
    instance). Note the customer id (`re_...`).
 4. Register the settlement wallet (double-check the address; funds sent to a wrong address cannot be recovered):
    ```bash
-   bun run setup:blindpay -- wallet --customer re_xxx --network base_sepolia --address 0xYourWallet --yes
+   # Development instance, on Arc testnet:
+   bun run setup:blindpay -- wallet --customer re_xxx --network arc_testnet --address 0xYourWallet --yes
+   # Production, on Arc mainnet:
+   bun run setup:blindpay -- wallet --customer re_xxx --network arc --address 0xYourWallet --yes
+   # (any EVM network BlindPay supports works the same, e.g. base, base_sepolia, polygon)
    ```
    Put the printed id in `BLINDPAY_BLOCKCHAIN_WALLET_ID`.
 5. Expose the API on a public https URL (deploy, or a tunnel while testing) and register the webhook:
