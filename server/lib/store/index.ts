@@ -26,6 +26,11 @@ export function getStore(): Store {
     } else if (config.databaseUrl) {
       store = new PostgresStore(config.databaseUrl)
     } else {
+      // Real payments must survive restarts, so the memory store is refused when BlindPay is live.
+      // Persistent storage is D1 (Cloudflare) or DATABASE_URL (Postgres on Vercel/self-hosted).
+      if (config.isProd && config.provider === 'blindpay') {
+        throw new Error('Invalid production config:\n- persistent storage is required (set DATABASE_URL or use the D1 binding): orders must survive restarts')
+      }
       if (config.isProd) console.warn('[checkout] DATABASE_URL is not set: orders are kept in memory and can be lost between requests on serverless. Fine for a demo only.')
       store = new MemoryStore()
     }

@@ -23,6 +23,8 @@
     "crons": ["0 3 * * *"]
   },
   "vars": {
-    "NODE_ENV": "production"
+    "NODE_ENV": "production",
+    "SETTLEMENT_TOKEN": "USDB",
+    "CHECKOUT_PUBLIC_URL": "https://checkout-arc.julenosinger.workers.dev"
   }
 }

@@ -77,6 +77,5 @@ export function assertProductionConfig(): void {
   if (!blindpayReady) problems.push('BLINDPAY_API_KEY, BLINDPAY_INSTANCE_ID and BLINDPAY_BLOCKCHAIN_WALLET_ID are required')
   if (!blindpay.webhookSecret) problems.push('BLINDPAY_WEBHOOK_SECRET is required')
   if (!config.merchantApiKey) problems.push('MERCHANT_API_KEY is required')
-  if (!config.databaseUrl) problems.push('DATABASE_URL is required (orders must survive restarts)')
   if (problems.length) throw new Error(`Invalid production config:\n- ${problems.join('\n- ')}`)
 }
