@@ -186,6 +186,12 @@ try {
   await exit('quote', { ...pref, accountId: 'ba_foreign' }, 409)
   const firstQuote = await exit('quote', pref)
   assert.equal(firstQuote.receiver, 27451)
+  assert.equal(firstQuote.contract.status, 'validated')
+  assert.equal(firstQuote.contract.spender, bindings.BLINDPAY_ARC_TESTNET_SPENDER)
+  assert.equal(firstQuote.contract.token, arcToken)
+  assert.equal(firstQuote.contract.chainId, 5042002)
+  assert.equal(firstQuote.contract.amount, arcAmount.toString())
+  assert.equal(firstQuote.contract.functionName, 'approve')
   const secondQuote = await exit('quote', pref)
   const confirm = { ...pref, confirm: true, quoteId: secondQuote.quoteId }
   await exit('confirm', { ...confirm, quoteId: firstQuote.quoteId }, 409)

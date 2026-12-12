@@ -2,6 +2,23 @@ export const ARC_TESTNET = 5042002
 export const USDB_CONTRACT = '0x83cd7e0a1e8ae37ec75842544d77e190f386b73a'
 export type PayoutStatus = 'quoted' | 'submitting' | 'processing' | 'on_hold' | 'completed' | 'failed' | 'refunded'
 
+/** Validation state of the approval contract returned by a BlindPay quote. */
+export type ContractStatus = 'validated' | 'pending' | 'divergent'
+
+/**
+ * Public approval metadata from a BlindPay quote, shown only in the authenticated
+ * admin panel. Purely informational: `PixPayout.spender` is the only value ever
+ * used to authorize a transaction.
+ */
+export interface QuoteContract {
+  token: string        // ERC-20 token address from the quote (lowercased)
+  spender: string      // blindpayContractAddress from the quote (lowercased)
+  amount: string       // approval amount in minimal units (wei)
+  chainId: number      // network.chainId from the quote (0 when absent)
+  functionName: string // function name from the quote ("approve")
+  status: ContractStatus
+}
+
 export interface PixPayout {
   quoteId: string
   expiresAt: number
@@ -17,6 +34,7 @@ export interface PixPayout {
   suffix: string
   wallet: string
   spender: string | null
+  contract?: QuoteContract | null
   status: PayoutStatus
   id?: string
   updatedAt: number

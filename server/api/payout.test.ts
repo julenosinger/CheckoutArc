@@ -42,3 +42,54 @@ test('live tokens cannot quote or submit even with admin authentication', async 
     }
   } finally { Object.assign(config, original) }
 })
+
+test('contract metadata is captured and classified for the authenticated admin panel', () => {
+  const other = '0x' + '9'.repeat(40)
+  // validated: quote spender matches the configured spender
+  const ok = parseQuote(quote, 5000, now, spender)
+  expect(ok.spender).toBe(spender)
+  expect(ok.contract).toEqual({
+    token: USDB_CONTRACT, spender, amount: '50000000000000000000', chainId: ARC_TESTNET,
+    functionName: 'approve', status: 'validated',
+  })
+  // pending: structurally correct but spender not configured
+  const pending = parseQuote(quote, 5000, now, '')
+  expect(pending.spender).toBeNull()
+  expect(pending.contract).toMatchObject({ status: 'pending', spender })
+  // divergent: configured spender does not match the quote
+  const divergent = parseQuote(quote, 5000, now, other)
+  expect(divergent.spender).toBeNull()
+  expect(divergent.contract).toMatchObject({ status: 'divergent', spender })
+  // wrong token
+  const wrongToken = parseQuote({ ...quote, contract: { ...quote.contract, address: other } }, 5000, now, spender)
+  expect(wrongToken.spender).toBeNull()
+  expect(wrongToken.contract).toMatchObject({ status: 'divergent', token: other })
+  // wrong network
+  const wrongNetwork = parseQuote({ ...quote, contract: { ...quote.contract, network: { chainId: 1 } } }, 5000, now, spender)
+  expect(wrongNetwork.spender).toBeNull()
+  expect(wrongNetwork.contract).toMatchObject({ status: 'divergent', chainId: 1 })
+  // wrong amount
+  const wrongAmount = parseQuote({ ...quote, contract: { ...quote.contract, amount: '1' } }, 5000, now, spender)
+  expect(wrongAmount.spender).toBeNull()
+  expect(wrongAmount.contract).toMatchObject({ status: 'divergent', amount: '1' })
+})
+
+test('missing or malformed contract metadata never yields a validated spender', () => {
+  expect(parseQuote({ ...quote, contract: undefined }, 5000, now, spender)).toMatchObject({ spender: null, contract: null })
+  expect(parseQuote({ ...quote, contract: null }, 5000, now, spender)).toMatchObject({ spender: null, contract: null })
+  const malformed = parseQuote({ ...quote, contract: { ...quote.contract, blindpayContractAddress: 'not-an-address' } }, 5000, now, spender)
+  expect(malformed.spender).toBeNull()
+  expect(malformed.contract).toMatchObject({ status: 'divergent' })
+})
+
+test('payout actions reject requests without admin authentication', async () => {
+  const original = { ...config }
+  try {
+    Object.assign(config, { adminToken: 'local', provider: 'blindpay', settlement: { token: 'USDB' },
+      blindpay: { ...config.blindpay, instanceId: 'in_local', customerId: 're_local', walletId: 'bw_local' } })
+    for (const action of ['quote', 'confirm', 'sync']) {
+      const req = new Request('https://example.com', { method: 'POST' })
+      await expect(payout(req, 'cs_test', action)).rejects.toMatchObject({ status: 401 })
+    }
+  } finally { Object.assign(config, original) }
+})

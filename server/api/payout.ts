@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { ARC_TESTNET, USDB_CONTRACT, evmAddress, units, type PixPayout } from '../../shared/payout.js'
+import { ARC_TESTNET, USDB_CONTRACT, evmAddress, units, type PixPayout, type QuoteContract } from '../../shared/payout.js'
 import { config } from '../config.js'
 import { AppError } from '../lib/errors.js'
 import { json, readJson } from '../lib/http.js'
@@ -28,15 +28,30 @@ export function parseQuote(q: Row, amount: number, now: number, allowed: string)
   requireValue(expiresAt > now && expiresAt <= now + 330000)
   const c = q.contract as Row | undefined
   const network = c?.network as Row | undefined
+  const functionName = typeof c?.functionName === 'string' ? c.functionName : ''
+  const tokenAddress = typeof c?.address === 'string' ? c.address.toLowerCase() : ''
+  const spenderAddress = typeof c?.blindpayContractAddress === 'string' ? c.blindpayContractAddress.toLowerCase() : ''
+  const rawAmount = typeof c?.amount === 'string' ? c.amount : ''
+  const chainId = typeof network?.chainId === 'number' ? network.chainId : 0
+  // Structural compatibility: every check except the configured spender.
+  const compatible = functionName === 'approve' && chainId === ARC_TESTNET &&
+    evmAddress(tokenAddress) && tokenAddress === USDB_CONTRACT &&
+    rawAmount === units(amount).toString() && evmAddress(spenderAddress)
+  // The only address ever used to authorize a transaction. Null unless the quote's
+  // spender matches the independently configured BLINDPAY_ARC_TESTNET_SPENDER.
   // Never forward provider-supplied ABI or arbitrary transaction data to the wallet.
-  const spender = c?.functionName === 'approve' && network?.chainId === ARC_TESTNET &&
-    evmAddress(c.address) && c.address.toLowerCase() === USDB_CONTRACT &&
-    c.amount === units(amount).toString() && evmAddress(c.blindpayContractAddress) &&
-    c.blindpayContractAddress.toLowerCase() === allowed ? allowed : null
+  const spender = compatible && allowed && spenderAddress === allowed ? allowed : null
+  // Informational, public metadata for the authenticated admin panel only. This is
+  // never used to authorize anything: `spender` above is the single source of truth.
+  const contract: QuoteContract | null = c
+    ? { token: tokenAddress, spender: spenderAddress, amount: rawAmount, chainId, functionName,
+        status: spender ? 'validated' : !compatible ? 'divergent' : allowed ? 'divergent' : 'pending' }
+    : null
   return {
     quoteId: q.id, expiresAt, sender: amount, receiver: cents(q.receiver_amount, 1),
     rate: rate(q.blindpay_quotation), market: rate(q.commercial_quotation),
-    flat: fee(q.flat_fee), partner: fee(q.partner_fee_amount), billed: fee(q.billing_fee_amount), spender,
+    flat: fee(q.flat_fee), partner: fee(q.partner_fee_amount), billed: fee(q.billing_fee_amount),
+    spender, contract,
   }
 }
 

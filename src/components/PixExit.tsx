@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ARC_TESTNET, USDB_CONTRACT, evmAddress, units, type PixPayout } from '../../shared/payout'
+import { ARC_TESTNET, USDB_CONTRACT, evmAddress, units, type ContractStatus, type PixPayout } from '../../shared/payout'
 import type { TreasuryView } from '../../shared/treasury'
 import { adminRequest, ApiError } from '@/lib/api'
 import { formatCountdown, formatMinor, formatToken } from '@/lib/money'
@@ -27,6 +27,16 @@ const errors: Record<string, string> = {
   'payout.disabled': 'Saída bloqueada. Confira a configuração de teste.',
   'payout.conflict': 'Os dados mudaram. Atualize o painel antes de continuar.',
 }
+const contractStatus: Record<ContractStatus, string> = {
+  validated: 'Contrato validado pelo servidor',
+  pending: 'Contrato pendente de validação',
+  divergent: 'Contrato divergente ou incompatível',
+}
+const contractTone: Record<ContractStatus, string> = {
+  validated: 'font-semibold text-green-700',
+  pending: 'font-semibold text-amber-700',
+  divergent: 'font-semibold text-red-700',
+}
 type Wallet = { request(args: { method: string; params?: unknown[] }): Promise<unknown> }
 
 async function approve(p: PixPayout) {
@@ -50,9 +60,11 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now)
   const [accepted, setAccepted] = useState('')
+  const [copied, setCopied] = useState('')
   const sales = orders.filter(o => o.provider === 'blindpay' && o.token === 'USDB' && (o.status === 'paid' || o.pixPayout))
   const sale = sales.find(o => o.id === id)
   const p = sale?.pixPayout
+  const contract = p?.contract ?? null
   const active = p?.status === 'quoted'
   const destination = view.accounts.find(a => a.id === view.accountId)
   const canQuote = sale?.status === 'paid' && destination && (!p || active)
@@ -84,6 +96,15 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
         (err instanceof ApiError && errors[err.code]) || 'Operação sem confirmação. Atualize e confira o painel da BlindPay.')
     } finally { setBusy(false) }
   }
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(value)
+      setTimeout(() => setCopied(''), 2000)
+    } catch {
+      setMessage('Não foi possível copiar. Copie o endereço manualmente.')
+    }
+  }
   return <div className="space-y-3 border-t border-ink/10 pt-4">
     <h3 className="font-display text-base font-semibold">Saída Pix · Arc Testnet</h3>
     {!sales.length ? <p>Nenhum pagamento de teste elegível entre os pedidos recentes.</p> :
@@ -109,6 +130,29 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
           ['Tarifa fixa', usdb(p.flat)], ['Tarifa do parceiro', usdb(p.partner)], ['Fatura separada', usdb(p.billed)],
         ].map(([label, value]) => <div key={label}><dt className="text-ink/60">{label}</dt><dd className="font-semibold">{value}</dd></div>)}
       </dl>
+      {contract && (
+        <div className="space-y-1.5 rounded-xl bg-white/70 p-3 text-xs">
+          <p className={contractTone[contract.status]}>{contractStatus[contract.status]}</p>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1">
+            <div className="min-w-0"><dt className="text-ink/60">Token</dt><dd className="break-all font-mono">{contract.token || '—'}</dd></div>
+            <div><dt className="text-ink/60">Chain ID</dt><dd className="font-mono">{contract.chainId}</dd></div>
+            <div><dt className="text-ink/60">Função</dt><dd className="font-mono">{contract.functionName || '—'}</dd></div>
+            <div className="min-w-0"><dt className="text-ink/60">Quantia (unidades mínimas)</dt><dd className="break-all font-mono">{contract.amount || '—'}</dd></div>
+          </dl>
+          <div>
+            <dt className="text-ink/60">Contrato informado pela BlindPay (spender)</dt>
+            <dd className="mt-0.5 flex items-start gap-2">
+              <code className="min-w-0 flex-1 break-all">{contract.spender || '—'}</code>
+              {contract.spender && (
+                <button type="button" disabled={busy} className="shrink-0 rounded-lg border border-ink/15 px-2 py-1 font-semibold hover:bg-ink/5"
+                  onClick={() => void copy(contract.spender)}>{copied === contract.spender ? 'Copiado' : 'Copiar'}</button>
+              )}
+            </dd>
+          </div>
+          <p className="text-ink/70">Quantia em USDB: {usdb(p.sender)}</p>
+          {contract.status !== 'validated' && <p className="text-ink/60">Metadados apenas informativos. Não correspondem a um contrato autorizado.</p>}
+        </div>
+      )}
       <p className="text-xs">O valor líquido já considera os descontos da cotação. A fatura separada fica fora desse total.</p>
       <p className="break-all text-xs">Cotação {p.quoteId} {p.id && '· Saída ' + p.id}</p>
       {active && !current && <p>Esta cotação não pode ser confirmada. Confira o pedido, a conta e o prazo.</p>}
