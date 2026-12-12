@@ -38,6 +38,8 @@ export interface ProviderEstimate {
 }
 
 export interface ProviderPayment {
+  /** Amount reported by the provider, in receiver minor units. */
+  receiverAmountCents?: number | null
   id: string
   status: ProviderPaymentStatus
   instructions: Instructions | null

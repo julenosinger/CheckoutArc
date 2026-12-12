@@ -154,3 +154,16 @@ test('concurrent writes on D1 preserve both changes even with a frozen clock', a
   await Promise.all([1, 2, 3].map(() => getStore().update(id, o => { o.quoteAttempt++ })))
   expect((await getStore().get(id))?.quoteAttempt).toBe(3)
 })
+
+test('BlindPay completion requires an exact receiver amount including on immediate confirmation', async () => {
+  const { id } = await createSession(input)
+  await getStore().update(id, o => { o.provider = 'blindpay'; o.status = 'processing'; o.paymentId = 'pi_1' })
+  for (const receiverAmountCents of [undefined, null, 4999, 5001, 5000.01]) {
+    await expect(applyPayment(id, { ...completed, receiverAmountCents })).rejects.toMatchObject({ status: 503 })
+    const pending = await getStore().get(id)
+    expect(pending?.status).toBe('processing')
+    expect(pending?.paidAt).toBeNull()
+    expect(pending?.merchantNotified).toBeNull()
+  }
+  expect((await applyPayment(id, { ...completed, receiverAmountCents: 5000 }))?.status).toBe('paid')
+})

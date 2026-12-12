@@ -66,6 +66,10 @@ export class MemoryStore implements Store {
     return Promise.resolve(structuredClone(all))
   }
 
+  async hasEvent(id: string): Promise<boolean> {
+    return this.events.has(id)
+  }
+
   recordEvent(event: WebhookLog): Promise<boolean> {
     if (this.events.has(event.id)) return Promise.resolve(false)
     this.events.set(event.id, { ...event })

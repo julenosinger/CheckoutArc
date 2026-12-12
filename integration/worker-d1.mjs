@@ -1,0 +1,145 @@
+// Run the packaged Worker against workerd/D1. No remote calls or real credentials.
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Miniflare, convertV4MiniflareOptions, Response } from 'miniflare'
+
+const settings = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'))
+const secret = Buffer.from('integration-only')
+const bindings = {
+  NODE_ENV: 'production', SETTLEMENT_TOKEN: 'USDB', PAYMENT_PROVIDER: 'blindpay',
+  BLINDPAY_API_URL: 'https://provider.invalid', BLINDPAY_API_KEY: 'fixture',
+  BLINDPAY_BLOCKCHAIN_WALLET_ID: 'bw_local', BLINDPAY_INSTANCE_ID: 'in_local',
+  BLINDPAY_WEBHOOK_SECRET: 'whsec_' + secret.toString('base64'),
+  MERCHANT_API_KEY: 'local', MERCHANT_WEBHOOK_URL: 'https://merchant.invalid/events',
+  MERCHANT_WEBHOOK_SECRET: 'local-signing',
+}
+const sent = []
+const calls = []
+let paymentStatus = 'processing'
+let amount = 5000
+let quoteAmount = 5000
+const hmac = (key, message, format) => createHmac('sha256', key).update(message).digest(format)
+async function outboundService(req) {
+  const url = new URL(req.url)
+  if (url.href === bindings.MERCHANT_WEBHOOK_URL) {
+    const raw = await req.text()
+    const signature = req.headers.get('x-checkout-signature')
+    const ts = signature.split(',')[0].slice(2)
+    const expected = hmac(bindings.MERCHANT_WEBHOOK_SECRET, ts + '.' + raw, 'hex')
+    sent.push({ valid: signature === 't=' + ts + ',v1=' + expected, ...JSON.parse(raw) })
+    return new Response('ok')
+  }
+  assert.equal(url.origin, bindings.BLINDPAY_API_URL)
+  assert.equal(req.headers.get('authorization'), 'Bearer fixture')
+  const route = req.method + ' ' + url.pathname.replace('/v1/instances/in_local/', '')
+  const body = req.method === 'POST' ? await req.json() : null
+  calls.push({ route, body, key: req.headers.get('idempotency-key') })
+  switch (route) {
+    case 'POST payin-quotes/fx': return Response.json({ result_amount: 25000, blindpay_quotation: 500 })
+    case 'POST payin-quotes': return Response.json({
+      id: 'qu_test', receiver_amount: quoteAmount, sender_amount: 25123,
+      blindpay_quotation: 500, expires_at: Date.now() + 300000,
+    })
+    case 'POST payins/evm':
+    case 'GET payins/pi_test':
+      if (paymentStatus === 'offline') return new Response('offline', { status: 503 })
+      return Response.json({
+        id: 'pi_test', status: paymentStatus, payment_method: 'pix', receiver_amount: amount,
+        pix_code: 'PIX-TEST-ONLY', tracking_complete: { transaction_hash: '0xtest' },
+      })
+    default: throw new Error('Unexpected request: ' + route)
+  }
+}
+
+const mf = new Miniflare(convertV4MiniflareOptions({
+  modules: true, script: readFileSync(process.argv[2], 'utf8'),
+  compatibilityDate: settings.compatibility_date, compatibilityFlags: settings.compatibility_flags,
+  bindings, d1Databases: ['DB'], outboundService,
+}))
+async function api(path, body, expected = 200, headers = {}) {
+  const res = await mf.dispatchFetch('https://checkout.invalid/api/' + path, {
+    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+  const raw = await res.text()
+  assert.equal(res.status, expected, path + ' ' + raw.slice(0, 300))
+  return JSON.parse(raw)
+}
+function webhook(id, expected = 200, valid = true) {
+  const event = { webhook_event: 'payin.complete', id: 'pi_test', status: 'completed' }
+  const ts = String(Math.floor(Date.now() / 1000))
+  const signature = hmac(secret, [id, ts, JSON.stringify(event)].join('.'), 'base64')
+  return api('webhook', event, expected, {
+    'svix-id': id, 'svix-timestamp': ts, 'svix-signature': 'v1,' + (valid ? signature : 'invalid'),
+  })
+}
+async function waitForNotice(count) {
+  for (let i = 0; i < 100 && sent.length < count; i++) await delay(20)
+  assert.equal(sent.length, count)
+  assert.ok(sent.every(s => s.valid))
+}
+try {
+  const db = await mf.getD1Database('DB')
+  for (const sql of readFileSync('migrations/0001_init.sql', 'utf8').split(';')) {
+    if (sql.trim()) await db.prepare(sql).run()
+  }
+  assert.deepEqual(await api('health'), { ok: true, provider: 'blindpay', store: 'd1' })
+  const order = { reference: 'sale-1', amount_cents: 5000 }
+  await api('sessions', order, 401)
+  const create = () => api('sessions', order, 201, { authorization: 'Bearer local' })
+  const sessions = await Promise.all(Array.from({ length: 8 }, create))
+  assert.equal(new Set(sessions.map(s => s.id)).size, 1)
+  const session_id = sessions[0].id
+  const path = 'orders/' + session_id
+  const estimate = await api(path + '/estimate?method=pix')
+  assert.equal(estimate.senderAmount, 25000)
+  const quote = { session_id, method: 'pix', country: 'BR',
+    payer: { fullName: 'Test Buyer', email: 'test@example.com', taxId: '12345678909' } }
+  const quoted = await api('quote', quote)
+  assert.equal(quoted.quote.senderAmount, 25123)
+  assert.equal(quoted.quote.senderCurrency, 'BRL')
+  assert.equal(quoted.testMode, true)
+  assert.deepEqual(calls[1].body, {
+    blockchain_wallet_id: 'bw_local', currency_type: 'receiver', cover_fees: true,
+    request_amount: 5000, payment_method: 'pix', token: 'USDB',
+    payer_rules: { pix_allowed_tax_ids: ['123.456.789-09'] },
+  })
+  const pay = () => api('create-payment', { session_id, quote_id: quoted.quote.id })
+  assert.equal((await pay()).instructions.code, 'PIX-TEST-ONLY')
+  await pay()
+  assert.equal(calls.filter(c => c.route === 'POST payins/evm').length, 1)
+  assert.equal(calls[2].key, session_id + ':qu_test')
+  assert.deepEqual(calls[2].body, { payin_quote_id: 'qu_test' })
+  await webhook('msg_1', 401, false)
+  await webhook('msg_1', 503)
+  paymentStatus = 'offline'
+  await webhook('msg_1', 503)
+  paymentStatus = 'completed'
+  amount = 4999
+  await webhook('msg_1', 503)
+  assert.equal((await db.prepare('SELECT status FROM orders').first()).status, 'processing')
+  amount = 5000
+  await webhook('msg_1')
+  await waitForNotice(1)
+  assert.equal(sent[0].type, 'checkout.session.completed')
+  assert.equal(sent[0].data.amount_cents, 5000)
+  assert.equal((await api(path)).status, 'paid')
+  paymentStatus = 'offline'
+  await webhook('msg_1')
+  paymentStatus = 'refunded'
+  await webhook('msg_2')
+  await waitForNotice(2)
+  assert.equal(sent[1].type, 'checkout.session.refunded')
+  assert.equal((await api(path)).status, 'refunded')
+  assert.equal((await db.prepare('SELECT count(*) n FROM webhook_events').first()).n, 2)
+  const row = await db.prepare('SELECT data FROM orders').first()
+  assert.ok(!row.data.includes('123.456.789-09'))
+  const second = await api('sessions', { ...order, reference: 'sale-2' }, 201, { authorization: 'Bearer local' })
+  quoteAmount = 4999
+  await api('quote', { ...quote, session_id: second.id }, 502)
+  console.log('PASS Worker + local D1 + simulated BlindPay HTTP + signed merchant notifications')
+} finally {
+  await mf.dispose()
+}

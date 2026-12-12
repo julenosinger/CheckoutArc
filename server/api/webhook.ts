@@ -33,6 +33,9 @@ export async function handleWebhook(req: Request): Promise<Response> {
   }
 
   const store = getStore()
+  // Only acknowledged events are recorded under the original Svix id.
+  // A failed lookup or verification must remain eligible for redelivery.
+  if (await store.hasEvent(event.id)) return json({ received: true })
   const now = Date.now()
 
   if (event.kind === 'ignored' || !event.paymentId) {
@@ -57,6 +60,9 @@ export async function handleWebhook(req: Request): Promise<Response> {
     return json({ error: { code: 'webhook.retry' } }, 503)
   }
 
+  if (event.kind === 'completed' && (payment.status === 'processing' || payment.status === 'on_hold')) {
+    return json({ error: { code: 'webhook.retry' } }, 503)
+  }
   await applyPayment(order.id, payment)
   const first = await store.recordEvent({ id: event.id, type: event.type, paymentId: event.paymentId, outcome: `applied:${payment.status}`, receivedAt: now })
   log('webhook.applied', { type: event.type, order: order.id, status: payment.status, duplicate: !first })

@@ -178,3 +178,13 @@ examples/                              code for the main app
 - An open or processing reference returns the existing order. A different amount or a paid reference returns HTTP 409. Historical duplicates are preserved for review.
 - After an uncertain payin response, the order retains its quote. After 30 seconds the same session and still-valid quote can retry with the original idempotency key. If the quote has expired, reconcile against BlindPay before taking further action. Do not issue a new reference as a workaround.
 - If a webhook cannot be verified against the payment API, the server returns 503 for redelivery. A confirmed refund can follow payment. Preserve the original paid timestamp and handle `checkout.session.refunded` idempotently.
+
+## Cloudflare and BlindPay integration checks
+
+Run `bun install --frozen-lockfile`, `bun run test`, `bun run check` and `bun run test:worker` from the repository root with Bun and Node 24 installed. The last command packages the Worker using Wrangler dry-run and runs it inside local workerd with isolated D1. Outbound provider and merchant requests are intercepted in the test process. No Cloudflare account or payment credentials are required.
+
+For an existing isolated development Worker run `bun run check:sandbox https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev`. This reads the public JSON endpoints only. A failure for BlindPay means the deployed API does not report BlindPay as its provider. A pass confirms configuration only. It cannot verify credentials, the wallet network, registration of webhooks or money movement.
+
+Before deploying, explicitly select `PAYMENT_PROVIDER=mock` for a simulated demo. For BlindPay development use a separate D1 database, `PAYMENT_PROVIDER=blindpay`, `SETTLEMENT_TOKEN=USDB` and development credentials configured in Worker secrets. Use the development instance's webhook secret and register the matching Worker URL ending in `/api/webhook`. Keep the merchant notification destination isolated from live sales.
+
+For acceptance, use a test merchant session and the provider's approved development payer data. Verify the Pix quote, expected receiver amount in minor units, one payin per order, signed webhook delivery, D1 status and a single signed merchant completion. If the receiver amount differs or is missing, reconcile the provider payment before retrying. A mock completion does not qualify as a BlindPay confirmation.

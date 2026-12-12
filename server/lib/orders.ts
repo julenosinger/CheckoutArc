@@ -353,9 +353,15 @@ function toOrderStatus(s: ProviderPaymentStatus): OrderStatus {
 }
 
 /** Idempotent: re-applying the same provider state changes nothing. A confirmed refund may follow payment. */
-export async function applyPayment(orderId: string, payment: Pick<ProviderPayment, 'status' | 'instructions' | 'txHash'>): Promise<Order | null> {
+export async function applyPayment(orderId: string, payment: Pick<ProviderPayment, 'status' | 'instructions' | 'txHash' | 'receiverAmountCents'>): Promise<Order | null> {
   const next = toOrderStatus(payment.status)
   const updated = await getStore().update(orderId, (o) => {
+    // Shared by immediate payin completion, polling, admin sync and signed webhooks.
+    // Leave the payment linked for reconciliation if the amount cannot be verified.
+    if (next === 'paid' && o.provider === 'blindpay' && payment.receiverAmountCents !== o.amountCents) {
+      log('payment.amountMismatch', { order: orderId })
+      throw new AppError(503, 'payments.unavailable')
+    }
     o.lastSyncAt = Date.now()
     if (payment.instructions && !o.instructions) o.instructions = payment.instructions
     if (payment.txHash && !o.txHash) o.txHash = payment.txHash

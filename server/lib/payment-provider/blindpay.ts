@@ -105,7 +105,10 @@ export class BlindPayProvider implements PaymentProvider {
     const q = await this.request('POST', '/payin-quotes', body, input.idempotencyKey)
     const id = str(q.id)
     const senderAmount = num(q.sender_amount)
-    if (!id || senderAmount === null) throw new ProviderError('blindpay quote response missing id/sender_amount', 'payments.unavailable')
+    if (num(q.receiver_amount) !== input.amountCents) {
+      throw new ProviderError('blindpay quote receiver amount mismatch', 'payments.unavailable')
+    }
+    if (!id || senderAmount === null || !Number.isSafeInteger(senderAmount) || senderAmount <= 0) throw new ProviderError('blindpay quote response missing id/sender_amount', 'payments.unavailable')
     const quotation = num(q.blindpay_quotation)
     return {
       id,
@@ -114,7 +117,7 @@ export class BlindPayProvider implements PaymentProvider {
       senderCurrency: SENDER_CURRENCY[input.method],
       // BlindPay reports "1 USD = 5.05 BRL" as 505.
       rate: quotation !== null && SENDER_CURRENCY[input.method] !== 'USD' ? quotation / 100 : null,
-      receiverAmountCents: num(q.receiver_amount) ?? input.amountCents,
+      receiverAmountCents: input.amountCents,
     }
   }
 
@@ -198,6 +201,7 @@ function mapPayment(p: Json, requestedMethod: PaymentMethod | null): ProviderPay
   const complete = obj(p.tracking_complete)
   return {
     id,
+    receiverAmountCents: num(p.receiver_amount),
     status: asStatus(p.status) ?? 'processing',
     instructions: mapInstructions(p, method),
     txHash: complete ? str(complete.transaction_hash) : null,

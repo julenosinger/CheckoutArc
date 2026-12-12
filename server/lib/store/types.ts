@@ -63,6 +63,7 @@ export interface Store {
   findByPayment(paymentId: string): Promise<Order | null>
   findByReference(reference: string): Promise<Order | null>
   list(opts: { limit: number; status?: OrderStatus }): Promise<Order[]>
+  hasEvent(id: string): Promise<boolean>
   /** Returns false when the event id was already recorded (duplicate delivery). */
   recordEvent(event: WebhookLog): Promise<boolean>
   setEventOutcome(id: string, outcome: string): Promise<void>

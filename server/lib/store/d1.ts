@@ -135,6 +135,10 @@ export class D1Store implements Store {
     return rows.results.map((r) => parseOrder(r.data))
   }
 
+  async hasEvent(id: string): Promise<boolean> {
+    return Boolean(await this.db.prepare('SELECT 1 FROM webhook_events WHERE id = ?').bind(id).first())
+  }
+
   async recordEvent(e: WebhookLog): Promise<boolean> {
     const res = await this.db
       .prepare(

@@ -133,6 +133,12 @@ export class PostgresStore implements Store {
     return rows.map(parse)
   }
 
+  async hasEvent(id: string): Promise<boolean> {
+    const sql = await this.sql()
+    const rows = await sql`SELECT 1 FROM webhook_events WHERE id = ${id}`
+    return rows.length > 0
+  }
+
   async recordEvent(e: WebhookLog): Promise<boolean> {
     const sql = await this.sql()
     const rows = await sql<{ id: string }[]>`
