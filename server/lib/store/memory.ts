@@ -28,7 +28,7 @@ export class MemoryStore implements Store {
   }
 
   create(order: Order): Promise<boolean> {
-    if (this.activeOrder(order.reference)) return Promise.resolve(false)
+    if (this.orders.has(order.id) || this.activeOrder(order.reference)) return Promise.resolve(false)
     this.orders.set(order.id, structuredClone(order))
     return Promise.resolve(true)
   }

@@ -1,3 +1,4 @@
+import { bridge } from './api/bridge.js'
 import { payout } from './api/payout.js'
 import { treasury } from './api/treasury.js'
 /**
@@ -40,6 +41,7 @@ async function route(req: Request): Promise<Response> {
   if (m === 'GET' && path === '/api/config') return getConfig()
   if (m === 'GET' && path === '/api/geo') return getGeo(req)
   if (m === 'POST' && path === '/api/sessions') return postSession(req)
+  if (m === 'POST' && path === '/api/bridge/session') return bridge(req)
   if (m === 'POST' && path === '/api/dev/session') return postDevSession(req)
   if (m === 'POST' && path === '/api/quote') return postQuote(req)
   if (m === 'POST' && path === '/api/create-payment') return postCreatePayment(req)

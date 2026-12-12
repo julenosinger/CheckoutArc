@@ -1,3 +1,4 @@
+import { bridgeSettings } from './bridge.js'
 /**
  * Order service: the only place that changes order state.
  * Both the webhook and the status poll funnel through `applyPayment`, which is idempotent
@@ -47,7 +48,7 @@ export function validateRedirect(url: string | undefined, field: string): string
   return u.toString()
 }
 
-export async function createSession(input: CreateSessionInput): Promise<Order> {
+export async function createSession(input: CreateSessionInput, bridgeId?: string): Promise<Order> {
   if (!Number.isInteger(input.amountCents) || input.amountCents < config.minAmountCents || input.amountCents > config.maxAmountCents) {
     throw new AppError(400, 'session.invalidAmount', `amount_cents must be an integer between ${config.minAmountCents} and ${config.maxAmountCents}`)
   }
@@ -56,7 +57,13 @@ export async function createSession(input: CreateSessionInput): Promise<Order> {
   if (input.customerEmail && !isValidEmail(input.customerEmail)) throw new AppError(400, 'session.invalidEmail')
 
   const store = getStore()
-  let existing = await store.findByReference(reference)
+  if (!bridgeId && /^arc4c_[a-f0-9]{64}$/.test(reference)) throw new AppError(400, 'session.invalidReference')
+  let existing = bridgeId ? await store.get(bridgeId) : await store.findByReference(reference)
+  if (bridgeId && existing) {
+    if (!existing.sandboxBridge || existing.reference !== reference || existing.amountCents !== input.amountCents)
+      throw new AppError(409, 'session.referenceConflict')
+    return existing
+  }
   if (existing?.status === 'open' && existing.expiresAt <= Date.now()) existing = await expireOrder(existing.id)
   if (existing && (existing.status === 'open' || existing.status === 'processing')) {
     if (existing.amountCents !== input.amountCents) throw new AppError(409, 'session.referenceConflict', 'reference already has an open session with a different amount')
@@ -66,7 +73,8 @@ export async function createSession(input: CreateSessionInput): Promise<Order> {
 
   const now = Date.now()
   const order: Order = {
-    id: `cs_${randomBytes(18).toString('base64url')}`,
+    ...(bridgeId ? { sandboxBridge: true } : {}),
+    id: bridgeId ?? `cs_${randomBytes(18).toString('base64url')}`,
     reference,
     description: input.description?.trim().slice(0, 120) || null,
     provider: getProvider().name,
@@ -94,6 +102,11 @@ export async function createSession(input: CreateSessionInput): Promise<Order> {
     deliveries: [],
   }
   if (!(await store.create(order))) {
+    if (bridgeId) {
+      const saved = await store.get(bridgeId)
+      if (saved?.sandboxBridge && saved.reference === reference && saved.amountCents === input.amountCents) return saved
+      throw new AppError(409, 'session.referenceConflict')
+    }
     const winner = await store.findByReference(reference)
     if (winner?.status === 'paid') throw new AppError(409, 'session.alreadyPaid')
     if (!winner || winner.amountCents !== input.amountCents) throw new AppError(409, 'session.referenceConflict')
@@ -142,6 +155,7 @@ function withParams(url: string, params: Record<string, string>): string {
 /** Loads an order for the browser: expires stale open sessions and lazily reconciles with the provider. */
 export async function getOrderForClient(id: string): Promise<Order> {
   let order = await getStore().get(id)
+  if (order?.sandboxBridge && !bridgeSettings()) throw new AppError(503, 'bridge.disabled')
   if (!order) throw new AppError(404, 'order.notFound')
   if (order.status === 'open' && order.expiresAt <= Date.now()) order = (await expireOrder(order.id)) ?? order
   if (order.status === 'processing' && order.paymentId && Date.now() - order.lastSyncAt > (getProvider().testMode ? 0 : SYNC_MIN_INTERVAL_MS)) {

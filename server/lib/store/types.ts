@@ -12,6 +12,7 @@ export interface MerchantDelivery {
 }
 
 export interface Order {
+  sandboxBridge?: boolean
   pixPayout?: PixPayout
   id: string
   reference: string

@@ -1,3 +1,4 @@
+import { bridgeSettings, snapshot } from './bridge.js'
 /**
  * Notifies the merchant's main app (estockmerge.com) when an order changes to a final status.
  *
@@ -40,7 +41,7 @@ export async function notifyMerchant(orderId: string): Promise<void> {
   })
   const order = claimed as Order | null
   if (!order) return
-  if (!config.merchantWebhookUrl) {
+  if (!(order.sandboxBridge ? bridgeSettings() : config.merchantWebhookUrl)) {
     log('merchant.notify.skipped', { order: order.id, reason: 'MERCHANT_WEBHOOK_URL not set' })
     return
   }
@@ -50,13 +51,15 @@ export async function notifyMerchant(orderId: string): Promise<void> {
 /** Re-sends the current status (admin "resend"). */
 export async function resendMerchantNotification(orderId: string): Promise<boolean> {
   const order = await getStore().get(orderId)
-  if (!order || !EVENT_BY_STATUS[order.status] || !config.merchantWebhookUrl) return false
+  if (!order || !EVENT_BY_STATUS[order.status] || !(order.sandboxBridge ? bridgeSettings() : config.merchantWebhookUrl)) return false
   await deliver(order, EVENT_BY_STATUS[order.status] as string)
   return true
 }
 
 async function deliver(order: Order, event: string): Promise<void> {
-  const body = JSON.stringify({
+  const settings = order.sandboxBridge ? bridgeSettings() : null
+  if (order.sandboxBridge && (!settings || order.token !== 'USDB')) return
+  const body = JSON.stringify(settings ? snapshot(order) : {
     type: event,
     data: {
       session_id: order.id,
@@ -80,11 +83,12 @@ async function deliver(order: Order, event: string): Promise<void> {
     if (delay) await new Promise((r) => setTimeout(r, delay))
     let httpStatus: number | null = null
     try {
-      const res = await fetch(config.merchantWebhookUrl, {
+      const res = await fetch(settings?.url ?? config.merchantWebhookUrl, {
+        ...(settings ? { redirect: 'error' as const } : {}),
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-checkout-signature': signMerchantPayload(config.merchantWebhookSecret, body),
+          'x-checkout-signature': signMerchantPayload(settings?.signing ?? config.merchantWebhookSecret, body),
         },
         body,
         signal: AbortSignal.timeout(10_000),
