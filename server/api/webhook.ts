@@ -9,6 +9,7 @@
  *  4. A non-2xx answer makes the provider retry, which covers the race where the "completed"
  *     webhook arrives before we stored the payment id.
  */
+import { reconcileWebhook } from './payout.js'
 import { log, logError } from '../lib/log.js'
 import { json } from '../lib/http.js'
 import { applyPayment } from '../lib/orders.js'
@@ -37,6 +38,19 @@ export async function handleWebhook(req: Request): Promise<Response> {
   // A failed lookup or verification must remain eligible for redelivery.
   if (await store.hasEvent(event.id)) return json({ received: true })
   const now = Date.now()
+
+  if (event.kind === 'payout') {
+    if (!event.paymentId || !/^po_[\w-]+$/.test(event.paymentId)) return json({ error: { code: 'webhook.invalid' } }, 400)
+    try {
+      const status = await reconcileWebhook(event.paymentId, event.type === 'payout.complete', event.status === 'refunded')
+      await store.recordEvent({ id: event.id, type: event.type, paymentId: event.paymentId,
+        outcome: 'payout:' + status, receivedAt: now })
+      return json({ received: true })
+    } catch {
+      log('webhook.payout.retry', { payment: event.paymentId })
+      return json({ error: { code: 'webhook.retry' } }, 503)
+    }
+  }
 
   if (event.kind === 'ignored' || !event.paymentId) {
     await store.recordEvent({ id: event.id, type: event.type, paymentId: null, outcome: 'ignored', receivedAt: now })

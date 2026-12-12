@@ -65,6 +65,8 @@ export interface Store {
   get(id: string): Promise<Order | null>
   /** Atomic read-modify-write. Return the mutated order (or mutate in place). */
   update(id: string, fn: (order: Order) => Order | void): Promise<Order | null>
+  findByPayoutQuote(quoteId: string): Promise<Order | null>
+
   findByPayment(paymentId: string): Promise<Order | null>
   findByReference(reference: string): Promise<Order | null>
   list(opts: { limit: number; status?: OrderStatus }): Promise<Order[]>

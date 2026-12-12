@@ -79,6 +79,15 @@ export default function AdminPage() {
     }
   }, [token, tick])
 
+  const pendingPix = orders.some(o => o.pixPayout && ['submitting', 'processing', 'on_hold'].includes(o.pixPayout.status))
+  useEffect(() => {
+    if (!token || !pendingPix || loading || error) return
+    const timer = setInterval(() => {
+      if (!document.hidden) setTick(n => n + 1)
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [token, pendingPix, loading, error, tick])
+
   const act = async (id: string, action: 'sync' | 'resend') => {
     await adminRequest(token, `/api/admin/orders/${id}/${action}`, 'POST').catch(() => undefined)
     refresh()

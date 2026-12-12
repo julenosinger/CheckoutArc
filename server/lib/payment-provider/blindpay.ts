@@ -159,7 +159,8 @@ export class BlindPayProvider implements PaymentProvider {
       payload = {}
     }
     const type = str(payload.webhook_event) ?? 'unknown'
-    const kind = type === 'payin.new' ? 'created' : type === 'payin.update' ? 'updated' : type === 'payin.complete' ? 'completed' : 'ignored'
+    const kind = ['payout.new', 'payout.update', 'payout.complete'].includes(type) ? 'payout'
+      : type === 'payin.new' ? 'created' : type === 'payin.update' ? 'updated' : type === 'payin.complete' ? 'completed' : 'ignored'
     return {
       id: h.id as string, // verifySvix guarantees presence
       type,

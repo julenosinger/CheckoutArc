@@ -106,9 +106,34 @@ function eligible(o: Order) {
   requireValue(o.provider === 'blindpay' && o.token === 'USDB' && o.status === 'paid' && o.paymentId, 'payout.ineligible', 409)
 }
 
+function transition(p: PixPayout, status: PixPayout['status']): PixPayout {
+  if (p.status === status) return p
+  const at = Date.now()
+  const history = p.history ?? [{ status: p.status, at: p.updatedAt }]
+  return { ...p, status, updatedAt: at, history: [...history, { status, at }] }
+}
+
+// Recover a lost POST response via the provider's quote, even outside the admin page.
+export async function reconcileWebhook(id: string, complete: boolean, refund: boolean) {
+  requireValue(/^po_[\w-]+$/.test(id))
+  const data = await call('/payouts/' + id)
+  requireValue(data.id === id && typeof data.quote_id === 'string' && /^qu_[\w-]+$/.test(data.quote_id))
+  const order = await getStore().findByPayoutQuote(data.quote_id)
+  const p = order?.pixPayout
+  if (!order || !p || p.status === 'quoted') return 'unmatched'
+  requireValue(order.provider === 'blindpay' && order.token === 'USDB' && order.amountCents === p.sender)
+  requireValue(!refund || data.status === 'refunded')
+  requireValue(!complete || !['processing', 'on_hold'].includes(String(data.status)))
+  return (await applyPayout(order.id, p, id, data)).status
+}
+
 async function reconcile(orderId: string, p: PixPayout, id: string) {
   requireValue(/^po_[\w-]+$/.test(id))
   const data = await call('/payouts/' + id)
+  return json(await applyPayout(orderId, p, id, data))
+}
+
+async function applyPayout(orderId: string, p: PixPayout, id: string, data: Row) {
   const status = data.status
   requireValue(data.id === id && data.quote_id === p.quoteId && data.instance_id === config.blindpay.instanceId &&
     data.customer_id === config.blindpay.customerId && data.network === 'arc_testnet' && data.token === 'USDB' &&
@@ -120,9 +145,10 @@ async function reconcile(orderId: string, p: PixPayout, id: string) {
     const saved = current.pixPayout
     requireValue(saved?.quoteId === p.quoteId && (!saved.id || saved.id === id) && saved.status !== 'quoted', 'payout.conflict', 409)
     if (saved.status === 'refunded' || (['completed', 'failed'].includes(saved.status) && status !== 'refunded')) return
-    current.pixPayout = { ...saved, id, status, updatedAt: Date.now() }
+    current.pixPayout = transition({ ...saved, id }, status)
   })
-  return json(updated?.pixPayout)
+  requireValue(updated?.pixPayout)
+  return updated.pixPayout
 }
 
 export async function payout(req: Request, orderId: string, action: string) {
@@ -174,7 +200,7 @@ export async function payout(req: Request, orderId: string, action: string) {
     eligible(current)
     requireValue(current.pixPayout?.status === 'quoted' && current.pixPayout.quoteId === previous.quoteId, 'payout.conflict', 409)
     requireValue(previous.expiresAt > Date.now(), 'payout.expired', 409)
-    current.pixPayout = { ...previous, status: 'submitting', updatedAt: Date.now() }
+    current.pixPayout = transition(previous, 'submitting')
   })
   const result = await call('/payouts/evm', { quote_id: previous.quoteId, sender_wallet_address: wallet }, 'pix-' + previous.quoteId)
   const id = result.id

@@ -35,6 +35,7 @@ export interface PixPayout {
   wallet: string
   spender: string | null
   contract?: QuoteContract | null
+  history?: { status: PayoutStatus; at: number }[]
   status: PayoutStatus
   id?: string
   updatedAt: number

@@ -114,8 +114,8 @@ async function api(path, body, expected = 200, headers = {}) {
   assert.equal(res.status, expected, path + ' ' + raw.slice(0, 300))
   return JSON.parse(raw)
 }
-function webhook(id, expected = 200, valid = true) {
-  const event = { webhook_event: 'payin.complete', id: 'pi_test', status: 'completed' }
+function webhook(id, expected = 200, valid = true, type = 'payin.complete', status = 'completed') {
+  const event = { webhook_event: type, id: type.startsWith('payout.') ? 'po_1' : 'pi_test', status }
   const ts = String(Math.floor(Date.now() / 1000))
   const signature = hmac(secret, [id, ts, JSON.stringify(event)].join('.'), 'base64')
   return api('webhook', event, expected, {
@@ -205,7 +205,7 @@ try {
     await exit('confirm', confirm, 409)
     await exit('quote', pref, 409)
     await exit('sync', { id: 'po_other' }, 502)
-    await exit('sync', { id: 'po_1' })
+    // The signed event below must recover the missing payout ID.
   } else {
     const attempts = await Promise.all([1, 2].map(() => mf.dispatchFetch('https://checkout.invalid/api/' + exitPath + 'confirm',
       { method: 'POST', headers: auth, body: JSON.stringify(confirm) })))
@@ -214,10 +214,31 @@ try {
   }
   assert.equal(calls.filter(c => c.route === 'POST payouts/evm').length, 1)
   assert.ok(!('pixPayout' in await api(path)))
-  for (const state of ['on_hold', process.env.TEST_LOST_RESPONSE ? 'failed' : 'completed', 'processing', 'refunded']) {
-    outgoing = state
-    assert.equal((await exit('sync', {})).status, state === 'processing' ? (process.env.TEST_LOST_RESPONSE ? 'failed' : 'completed') : state)
-  }
+  const readExit = async () => (await api('admin/orders', null, 200, auth)).orders.find(o => o.id === session_id).pixPayout
+  await webhook('out1', 401, false, 'payout.new')
+  await webhook('out1', 200, true, 'payout.new')
+  assert.equal((await readExit()).id, 'po_1')
+  assert.equal((await readExit()).status, 'processing')
+  await webhook('out3', 503, true, 'payout.complete')
+  outgoing = 'on_hold'
+  await webhook('out2', 200, true, 'payout.update')
+  assert.equal((await readExit()).status, 'on_hold')
+  outgoing = process.env.TEST_LOST_RESPONSE ? 'failed' : 'completed'
+  await Promise.all([1,2].map(() => webhook('out3', 200, true, 'payout.complete')))
+  const terminal = outgoing
+  outgoing = 'processing'
+  await webhook('out4', 200, true, 'payout.update')
+  assert.equal((await readExit()).status, terminal)
+  await webhook('out5', 503, true, 'payout.update', 'refunded')
+  outgoing = 'refunded'
+  await webhook('out3', 200, true, 'payout.complete')
+  assert.equal((await readExit()).status, terminal)
+  await webhook('out5', 200, true, 'payout.update', 'refunded')
+  const result = await exit('sync', {})
+  assert.deepEqual(result.history.map(h => h.status), ['quoted','submitting','processing','on_hold',terminal,'refunded'])
+  assert.equal(result.receiver, 27451)
+  assert.equal(result.flat, 40)
+  assert.ok(!('pixPayout' in await api(path)))
   assert.equal((await api(path)).status, 'paid')
   assert.equal(sent.length, 1)
   await api('admin/treasury', { revision: 1, accountId: null }, 200, auth)
@@ -227,7 +248,7 @@ try {
   await waitForNotice(2)
   assert.equal(sent[1].type, 'checkout.session.refunded')
   assert.equal((await api(path)).status, 'refunded')
-  assert.equal((await db.prepare('SELECT count(*) n FROM webhook_events').first()).n, 2)
+  assert.equal((await db.prepare('SELECT count(*) n FROM webhook_events').first()).n, 7)
   const row = await db.prepare('SELECT data FROM orders').first()
   assert.ok(!row.data.includes('123.456.789-09'))
   const second = await api('sessions', { ...order, reference: 'sale-2' }, 201, { authorization: 'Bearer local' })

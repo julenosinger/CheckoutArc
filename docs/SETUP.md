@@ -248,3 +248,24 @@ browser or server. Use the extension to review and sign the wallet approval.
   Verify with `bun run test:worker` and `TEST_LOST_RESPONSE=1 bun run test:worker`.
   Both intercept outgoing calls. These checks do not exercise real wallet signing,
   bank transfers or the actual provider's payout service.
+
+## Phase 3C · Pix payout reconciliation
+
+After deploying, edit the existing Development endpoint at `/api/webhook`.
+Keep all three payin subscriptions and add `payout.new`, `payout.update` and
+`payout.complete`. Keep the signing secret for that endpoint. Do not create a
+second endpoint or enable wallet approvals to turn on reconciliation.
+
+For signed events the Worker reads the payout from BlindPay and matches the
+quote against the stored payout, including orders outside the 100 most recent.
+Only submitted payouts can change. Unrelated quotes are logged as
+`payout:unmatched`. An unavailable or inconsistent provider response returns
+503 so the same event can be retried. A signed refund hint requires a confirmed
+refund before acknowledgment. Check deliveries in BlindPay if retries persist.
+Use the existing manual sync for missed events. Never resubmit a locked payout.
+
+The private order JSON keeps the quoted amounts, fees, exchange rates and a
+timeline of observed transitions. Older payouts start with the last known state.
+The panel refreshes every 15 seconds while a recent payout is pending and the
+tab is visible. Refresh manually for later refunds. A payout refund never changes
+the incoming sale status. No D1 migration or new secret is needed.

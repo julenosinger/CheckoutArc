@@ -52,6 +52,11 @@ export class MemoryStore implements Store {
     return run
   }
 
+  findByPayoutQuote(quoteId: string): Promise<Order | null> {
+    const rows = [...this.orders.values()].filter(o => o.pixPayout?.quoteId === quoteId)
+    return Promise.resolve(rows.length === 1 ? structuredClone(rows[0]) : null)
+  }
+
   findByPayment(paymentId: string): Promise<Order | null> {
     for (const o of this.orders.values()) if (o.paymentId === paymentId) return Promise.resolve(structuredClone(o))
     return Promise.resolve(null)

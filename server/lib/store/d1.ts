@@ -126,6 +126,12 @@ export class D1Store implements Store {
     throw new Error('store.update: too much contention on order ' + id)
   }
 
+  async findByPayoutQuote(quoteId: string): Promise<Order | null> {
+    const rows = await this.db.prepare("SELECT data FROM orders WHERE json_extract(data, '$.pixPayout.quoteId') = ? LIMIT 2")
+      .bind(quoteId).all<OrderRow>()
+    return rows.results.length === 1 ? parseOrder(rows.results[0].data) : null
+  }
+
   async findByPayment(paymentId: string): Promise<Order | null> {
     const row = await this.db
       .prepare('SELECT data FROM orders WHERE payment_id = ? LIMIT 1')

@@ -47,7 +47,7 @@ export interface ProviderPayment {
   txHash: string | null
 }
 
-export type WebhookEventKind = 'created' | 'updated' | 'completed' | 'ignored'
+export type WebhookEventKind = 'created' | 'updated' | 'completed' | 'payout' | 'ignored'
 
 export interface ParsedWebhookEvent {
   /** Provider event id, stable across retries. Used for de-duplication. */

@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   if (cmd === 'webhook') {
     const url = arg('url')
     if (!url?.startsWith('https://')) throw new Error('Usage: webhook --url https://<public-host>/api/webhook (must be https)')
-    const ep = await call('POST', '/webhook-endpoints', { url, events: ['payin.new', 'payin.update', 'payin.complete'] })
+    const ep = await call('POST', '/webhook-endpoints', { url, events: ['payin.new', 'payin.update', 'payin.complete', 'payout.new', 'payout.update', 'payout.complete'] })
     const id = String(ep.id)
     console.log(`Registered webhook endpoint ${id} -> ${url}`)
     const secretRes = await call('GET', `/webhook-endpoints/${id}/secret`)

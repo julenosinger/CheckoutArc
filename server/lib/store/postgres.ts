@@ -132,6 +132,12 @@ export class PostgresStore implements Store {
     return result as Order | null
   }
 
+  async findByPayoutQuote(quoteId: string): Promise<Order | null> {
+    const sql = await this.sql()
+    const rows = await sql<OrderRow[]>`SELECT data FROM orders WHERE data->'pixPayout'->>'quoteId' = ${quoteId} LIMIT 2`
+    return rows.length === 1 ? parse(rows[0]) : null
+  }
+
   async findByPayment(paymentId: string): Promise<Order | null> {
     const sql = await this.sql()
     const rows = await sql<OrderRow[]>`SELECT data FROM orders WHERE payment_id = ${paymentId} LIMIT 1`

@@ -179,6 +179,21 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
           onChange={e => setAccepted(e.target.checked ? p.quoteId : '')} />Conferi a conta, o valor líquido e a autorização na Arc Testnet.</label>
         <button type="button" className={action} disabled={busy || accepted !== p.quoteId} onClick={() => void run('confirm')}>Confirmar Pix de teste</button>
       </>}
+      {!active && <section className="rounded-xl bg-white/80 p-3">
+        <h4 className="font-semibold">Histórico da saída Pix</h4>
+        {p.id && <p className="break-all font-mono text-xs">{p.id}</p>}
+        <ol className="mt-2 divide-y divide-ink/10 text-sm" aria-live="polite">
+          {(p.history ?? [{ status: p.status, at: p.updatedAt }]).map((entry, index) =>
+            <li key={index} className="flex flex-wrap justify-between gap-1 py-2">
+              <span>{statuses[entry.status]}</span>
+              <time className="text-ink/70">{new Date(entry.at).toLocaleString('pt-BR')}</time>
+            </li>)}
+        </ol>
+        {['submitting', 'processing', 'on_hold'].includes(p.status) &&
+          <p className="text-xs">O painel consulta o histórico a cada 15 segundos. Aguarde a confirmação antes de iniciar outra operação.</p>}
+        {p.status === 'failed' && <p role="alert">A saída falhou. Confira o saldo e o registro na BlindPay antes de prosseguir.</p>}
+        {p.status === 'refunded' && <p>Saída devolvida à origem. Confira o crédito na carteira de teste.</p>}
+      </section>}
       {p.id && <button type="button" className={action} disabled={busy} onClick={() => void run('sync')}>Consultar saída</button>}
       {p.status === 'submitting' && !p.id && <form className="space-y-2" onSubmit={e => {
         e.preventDefault(); void run('sync', (e.currentTarget.elements.namedItem('id') as HTMLInputElement).value.trim())
