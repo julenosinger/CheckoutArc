@@ -1,3 +1,4 @@
+import type { SettlementToken } from '../../config.js'
 import type { Instructions, OrderStatus, PaymentMethod, PublicQuote } from '../../../shared/types.js'
 
 export interface MerchantDelivery {
@@ -14,13 +15,15 @@ export interface Order {
   description: string | null
   provider: string
   amountCents: number
-  token: string
+  token: SettlementToken
   status: OrderStatus
   country: string | null
   method: PaymentMethod | null
   quote: PublicQuote | null
   /** Bumped every time the payer asks for a fresh quote; part of the provider idempotency key. */
   quoteAttempt: number
+  /** A payin may exist remotely before its response reaches us. Pin the quote until resolved. */
+  paymentAttemptAt?: number
   paymentId: string | null
   instructions: Instructions | null
   txHash: string | null
@@ -52,7 +55,8 @@ export interface WebhookLog {
 export interface Store {
   readonly kind: string
   init(): Promise<void>
-  create(order: Order): Promise<void>
+  /** Atomically insert only when no open, processing or paid order owns this reference. */
+  create(order: Order): Promise<boolean>
   get(id: string): Promise<Order | null>
   /** Atomic read-modify-write. Return the mutated order (or mutate in place). */
   update(id: string, fn: (order: Order) => Order | void): Promise<Order | null>

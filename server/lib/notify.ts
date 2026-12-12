@@ -32,6 +32,8 @@ export async function notifyMerchant(orderId: string): Promise<void> {
   const store = getStore()
   let claimed: Order | null = null
   await store.update(orderId, (o) => {
+    // A failed D1 compare-and-swap may replay this callback on a newer row.
+    claimed = null
     if (!EVENT_BY_STATUS[o.status] || o.merchantNotified === o.status) return
     o.merchantNotified = o.status
     claimed = structuredClone(o)

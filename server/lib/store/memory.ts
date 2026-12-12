@@ -13,9 +13,10 @@ export class MemoryStore implements Store {
     return Promise.resolve()
   }
 
-  create(order: Order): Promise<void> {
+  create(order: Order): Promise<boolean> {
+    if (this.activeOrder(order.reference)) return Promise.resolve(false)
     this.orders.set(order.id, structuredClone(order))
-    return Promise.resolve()
+    return Promise.resolve(true)
   }
 
   get(id: string): Promise<Order | null> {
@@ -42,9 +43,18 @@ export class MemoryStore implements Store {
     return Promise.resolve(null)
   }
 
-  findByReference(reference: string): Promise<Order | null> {
+  private activeOrder(reference: string): Order | null {
+    const priority = ['paid', 'processing', 'open']
     let found: Order | null = null
-    for (const o of this.orders.values()) if (o.reference === reference && (!found || o.createdAt > found.createdAt)) found = o
+    for (const o of this.orders.values()) {
+      if (o.reference !== reference || !priority.includes(o.status)) continue
+      if (!found || priority.indexOf(o.status) < priority.indexOf(found.status)) found = o
+    }
+    return found
+  }
+
+  findByReference(reference: string): Promise<Order | null> {
+    const found = this.activeOrder(reference)
     return Promise.resolve(found ? structuredClone(found) : null)
   }
 

@@ -1,7 +1,7 @@
 /**
  * Order service: the only place that changes order state.
  * Both the webhook and the status poll funnel through `applyPayment`, which is idempotent
- * and never moves an order out of a final status.
+ * and permits only a confirmed refund after payment.
  */
 import { randomBytes } from 'node:crypto'
 import { config } from '../config.js'
@@ -56,9 +56,9 @@ export async function createSession(input: CreateSessionInput): Promise<Order> {
   if (input.customerEmail && !isValidEmail(input.customerEmail)) throw new AppError(400, 'session.invalidEmail')
 
   const store = getStore()
-  // Idempotent per reference: re-creating a session for the same unpaid order returns the same one.
-  const existing = await store.findByReference(reference)
-  if (existing && (existing.status === 'open' || existing.status === 'processing') && existing.expiresAt > Date.now()) {
+  let existing = await store.findByReference(reference)
+  if (existing?.status === 'open' && existing.expiresAt <= Date.now()) existing = await expireOrder(existing.id)
+  if (existing && (existing.status === 'open' || existing.status === 'processing')) {
     if (existing.amountCents !== input.amountCents) throw new AppError(409, 'session.referenceConflict', 'reference already has an open session with a different amount')
     return existing
   }
@@ -93,7 +93,12 @@ export async function createSession(input: CreateSessionInput): Promise<Order> {
     merchantNotified: null,
     deliveries: [],
   }
-  await store.create(order)
+  if (!(await store.create(order))) {
+    const winner = await store.findByReference(reference)
+    if (winner?.status === 'paid') throw new AppError(409, 'session.alreadyPaid')
+    if (!winner || winner.amountCents !== input.amountCents) throw new AppError(409, 'session.referenceConflict')
+    return winner
+  }
   log('order.created', { order: order.id, reference, amountCents: order.amountCents })
   return order
 }
@@ -124,7 +129,7 @@ export function toPublic(o: Order): PublicOrder {
     paidAt: o.paidAt,
     returnUrl,
     cancelUrl: o.cancelUrl,
-    testMode: provider.testMode,
+    testMode: provider.testMode || o.token === 'USDB',
   }
 }
 
@@ -138,7 +143,7 @@ function withParams(url: string, params: Record<string, string>): string {
 export async function getOrderForClient(id: string): Promise<Order> {
   let order = await getStore().get(id)
   if (!order) throw new AppError(404, 'order.notFound')
-  if (order.status === 'open' && order.expiresAt < Date.now()) order = (await expireOrder(order.id)) ?? order
+  if (order.status === 'open' && order.expiresAt <= Date.now()) order = (await expireOrder(order.id)) ?? order
   if (order.status === 'processing' && order.paymentId && Date.now() - order.lastSyncAt > (getProvider().testMode ? 0 : SYNC_MIN_INTERVAL_MS)) {
     order = (await syncOrder(order.id)) ?? order
   }
@@ -147,7 +152,7 @@ export async function getOrderForClient(id: string): Promise<Order> {
 
 export async function expireOrder(id: string): Promise<Order | null> {
   const updated = await getStore().update(id, (o) => {
-    if (o.status !== 'open' || o.expiresAt >= Date.now()) return
+    if (o.status !== 'open' || o.paymentAttemptAt || o.expiresAt > Date.now()) return
     o.status = 'expired'
     o.updatedAt = Date.now()
   })
@@ -161,7 +166,7 @@ export async function expireOrder(id: string): Promise<Order | null> {
 /** Background sweep: only sessions with no payment attached ever expire. */
 export async function expireStaleOrders(): Promise<void> {
   const open = await getStore().list({ limit: 200, status: 'open' })
-  for (const o of open) if (o.expiresAt < Date.now()) await expireOrder(o.id)
+  for (const o of open) if (o.expiresAt <= Date.now()) await expireOrder(o.id)
 }
 
 /* ----------------------------- estimate ----------------------------- */
@@ -178,7 +183,7 @@ export async function estimateOrder(orderId: string, method: PaymentMethod): Pro
   const hit = estimateCache.get(cacheKey)
   if (hit && Date.now() - hit.at < ESTIMATE_TTL_MS) return hit.value
   try {
-    const value = await getProvider().estimate({ amountCents: order.amountCents, token: config.settlement.token, method })
+    const value = await getProvider().estimate({ amountCents: order.amountCents, token: order.token, method })
     estimateCache.set(cacheKey, { at: Date.now(), value })
     return value
   } catch (err) {
@@ -207,22 +212,27 @@ export async function createQuote(orderId: string, req: QuoteRequest): Promise<O
   if (!allowed.includes(req.method)) throw new AppError(400, 'method.notAvailable')
   const payer = validatePayer(req.method, req.payer ?? {})
 
-  const attempt = order.quoteAttempt + 1
-  await getStore().update(orderId, (o) => {
-    o.quoteAttempt = attempt
+  const reserved = await getStore().update(orderId, (o) => {
+    if (o.status !== 'open' || o.paymentAttemptAt || o.paymentId) throw new AppError(409, 'order.locked')
+    if (o.expiresAt <= Date.now()) throw new AppError(410, 'order.expired')
+    o.quoteAttempt++
   })
+  if (!reserved) throw new AppError(404, 'order.notFound')
+  const attempt = reserved.quoteAttempt
 
   try {
     const quote = await getProvider().createQuote({
       amountCents: order.amountCents,
-      token: config.settlement.token,
+      token: order.token,
       method: req.method,
       country,
       payer,
       idempotencyKey: `${order.id}:q${attempt}`,
     })
     const updated = await getStore().update(orderId, (o) => {
-      if (o.paymentId) return // lost a race with a payment: keep it
+      if (o.paymentAttemptAt || o.paymentId || o.status !== 'open') throw new AppError(409, 'order.locked')
+      if (o.quoteAttempt !== attempt) throw new AppError(409, 'quote.invalid')
+      if (o.expiresAt <= Date.now()) throw new AppError(410, 'order.expired')
       o.country = country
       o.method = req.method
       o.customerName = payer.fullName ?? o.customerName
@@ -281,6 +291,23 @@ export async function createPayment(orderId: string, quoteId: string): Promise<O
   if (!order.quote || order.quote.id !== quoteId || !order.method) throw new AppError(409, 'quote.invalid')
   if (order.quote.expiresAt <= Date.now()) throw new AppError(409, 'quote.expired')
 
+  // Reserve the quote before leaving the database. A lost response can only be
+  // retried with the same provider key. Never expire a possibly funded order.
+  let retrying = false
+  const reserved = await getStore().update(orderId, (o) => {
+    if (o.paymentId) return
+    if (o.status !== 'open' || (o.paymentAttemptAt && Date.now() - o.paymentAttemptAt < 30_000)) {
+      throw new AppError(409, 'order.locked')
+    }
+    if (!o.paymentAttemptAt && o.expiresAt <= Date.now()) throw new AppError(410, 'order.expired')
+    if (o.quote?.id !== quoteId || o.method !== order.method) throw new AppError(409, 'quote.invalid')
+    if (o.quote.expiresAt <= Date.now()) throw new AppError(409, 'quote.expired')
+    retrying = Boolean(o.paymentAttemptAt)
+    o.paymentAttemptAt = Date.now()
+  })
+  if (!reserved) throw new AppError(404, 'order.notFound')
+  if (reserved.paymentId) return reserved
+
   try {
     const payment = await getProvider().createPayment({
       quoteId,
@@ -290,17 +317,25 @@ export async function createPayment(orderId: string, quoteId: string): Promise<O
     })
     const updated = await getStore().update(orderId, (o) => {
       if (!o.paymentId) {
+        delete o.paymentAttemptAt
         o.paymentId = payment.id
         o.instructions = payment.instructions
         o.status = 'processing'
         o.updatedAt = Date.now()
       }
     })
+    if (updated?.paymentId !== payment.id) throw new AppError(409, 'order.locked')
     log('payment.created', { order: orderId, payment: payment.id, method: order.method, providerStatus: payment.status })
     // The provider may already report a final status (rare); reconcile immediately.
     return (await applyPayment(orderId, payment)) ?? (updated as Order)
   } catch (err) {
     if (err instanceof ProviderError) {
+      // A definitive rejection permits a fresh quote. A timeout or 5xx is ambiguous.
+      if (!retrying && (err.userMessage === 'payments.rejected' || err.userMessage === 'quote.expired')) {
+        await getStore().update(orderId, (o) => {
+          if (!o.paymentId && o.paymentAttemptAt === reserved.paymentAttemptAt) delete o.paymentAttemptAt
+        })
+      }
       logError('payment.failed', err, { order: orderId })
       throw new AppError(err.status, err.userMessage)
     }
@@ -317,14 +352,14 @@ function toOrderStatus(s: ProviderPaymentStatus): OrderStatus {
   return 'processing' // processing | on_hold (held for review)
 }
 
-/** Idempotent: re-applying the same provider state changes nothing. Final statuses are sticky. */
+/** Idempotent: re-applying the same provider state changes nothing. A confirmed refund may follow payment. */
 export async function applyPayment(orderId: string, payment: Pick<ProviderPayment, 'status' | 'instructions' | 'txHash'>): Promise<Order | null> {
   const next = toOrderStatus(payment.status)
   const updated = await getStore().update(orderId, (o) => {
     o.lastSyncAt = Date.now()
     if (payment.instructions && !o.instructions) o.instructions = payment.instructions
     if (payment.txHash && !o.txHash) o.txHash = payment.txHash
-    if (FINAL.includes(o.status)) return
+    if (FINAL.includes(o.status) && !(o.status === 'paid' && next === 'refunded')) return
     if (o.status === next) return
     o.status = next
     o.updatedAt = Date.now()
@@ -343,6 +378,7 @@ export async function syncOrder(orderId: string): Promise<Order | null> {
   if (!order?.paymentId) return order
   try {
     const payment = await getProvider().getPayment(order.paymentId)
+    if (payment.id !== order.paymentId) throw new Error('provider returned a different payment')
     return await applyPayment(orderId, payment)
   } catch (err) {
     logError('sync.failed', err, { order: orderId })

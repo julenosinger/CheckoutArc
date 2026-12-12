@@ -69,13 +69,17 @@ export class D1Store implements Store {
     }
   }
 
-  async create(o: Order): Promise<void> {
-    await this.db
+  async create(o: Order): Promise<boolean> {
+    const result = await this.db
       .prepare(
-        'INSERT INTO orders (id, reference, status, payment_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        `INSERT INTO orders (id, reference, status, payment_id, data, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM orders WHERE reference = ? AND status IN ('open','processing','paid')
+         )`,
       )
-      .bind(o.id, o.reference, o.status, o.paymentId, JSON.stringify(o), o.createdAt, o.updatedAt)
+      .bind(o.id, o.reference, o.status, o.paymentId, JSON.stringify(o), o.createdAt, o.updatedAt, o.reference)
       .run()
+    return result.meta.changes === 1
   }
 
   async get(id: string): Promise<Order | null> {
@@ -92,7 +96,7 @@ export class D1Store implements Store {
       if (!row) return null
       const draft = parseOrder(row.data)
       const next = fn(draft) ?? draft
-      next.updatedAt = Date.now()
+      next.updatedAt = Math.max(Date.now(), row.updated_at + 1)
       const res = await this.db
         .prepare(
           'UPDATE orders SET status = ?, payment_id = ?, reference = ?, data = ?, updated_at = ? WHERE id = ? AND updated_at = ?',
@@ -114,7 +118,8 @@ export class D1Store implements Store {
 
   async findByReference(reference: string): Promise<Order | null> {
     const row = await this.db
-      .prepare('SELECT data FROM orders WHERE reference = ? ORDER BY created_at DESC LIMIT 1')
+      .prepare(`SELECT data FROM orders WHERE reference = ? AND status IN ('open','processing','paid')
+        ORDER BY CASE status WHEN 'paid' THEN 0 WHEN 'processing' THEN 1 ELSE 2 END, created_at DESC LIMIT 1`)
       .bind(reference)
       .first<OrderRow>()
     return row ? parseOrder(row.data) : null

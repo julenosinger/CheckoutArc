@@ -73,11 +73,19 @@ export class PostgresStore implements Store {
       )`
   }
 
-  async create(o: Order): Promise<void> {
+  async create(o: Order): Promise<boolean> {
     const sql = await this.sql()
-    await sql`
-      INSERT INTO orders (id, reference, status, payment_id, data, created_at, updated_at)
-      VALUES (${o.id}, ${o.reference}, ${o.status}, ${o.paymentId}, ${JSON.stringify(o)}::jsonb, ${o.createdAt}, ${o.updatedAt})`
+    return sql.begin('isolation level read committed', async (tx) => {
+      // Wait before taking the INSERT snapshot, even across different server instances.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${o.reference}, 0))`
+      const inserted = await tx`
+        INSERT INTO orders (id, reference, status, payment_id, data, created_at, updated_at)
+        SELECT ${o.id}, ${o.reference}, ${o.status}, ${o.paymentId}, ${JSON.stringify(o)}::jsonb, ${o.createdAt}, ${o.updatedAt}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orders WHERE reference = ${o.reference} AND status IN ('open','processing','paid')
+        ) RETURNING id`
+      return inserted.length === 1
+    })
   }
 
   async get(id: string): Promise<Order | null> {
@@ -112,7 +120,8 @@ export class PostgresStore implements Store {
 
   async findByReference(reference: string): Promise<Order | null> {
     const sql = await this.sql()
-    const rows = await sql<OrderRow[]>`SELECT data FROM orders WHERE reference = ${reference} ORDER BY created_at DESC LIMIT 1`
+    const rows = await sql<OrderRow[]>`SELECT data FROM orders WHERE reference = ${reference} AND status IN ('open','processing','paid')
+      ORDER BY CASE status WHEN 'paid' THEN 0 WHEN 'processing' THEN 1 ELSE 2 END, created_at DESC LIMIT 1`
     return rows[0] ? parse(rows[0]) : null
   }
 

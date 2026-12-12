@@ -13,7 +13,7 @@ export function getProvider(): PaymentProvider {
   if (config.provider === 'blindpay') {
     instance = new BlindPayProvider()
   } else {
-    if (config.isProd) console.warn('[checkout] DEMO MODE: BlindPay is not configured, using the test provider. No money moves.')
+    if (config.isProd) console.warn('[checkout] DEMO MODE: explicitly using the test provider. No money moves.')
     instance = new MockProvider()
   }
   return instance

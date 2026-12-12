@@ -52,7 +52,7 @@ bun run dev              # API on :3001, web on :5173
 
 Open `/`: in development it opens a demo order ("Estock Merge License - 1 year", 45.50 USDC) in the checkout, with no setup form. In production `/` without a session shows "checkout not found"; real orders come from `POST /api/sessions`. The test provider moves no money, completes payments by
 itself after a few seconds through a real signed webhook, and mirrors BlindPay's dev behavior (US$666.00 ends failed,
-US$777.00 ends refunded). It refuses to start in production.
+US$777.00 ends refunded). Production simulations require an explicit `PAYMENT_PROVIDER=mock`.
 
 ## 2. Connect BlindPay (development instance first)
 
@@ -78,7 +78,7 @@ US$777.00 ends refunded). It refuses to start in production.
 
 ## Deploy on Vercel
 
-**It works with no variables at all.** Without BlindPay credentials the deployment runs in demo mode: `/` opens a sample order and the full flow runs with the test provider (a test-mode banner is shown, no money moves, the PIX code is a clearly fake one). For a reliable demo add `DATABASE_URL` (a free Neon or Supabase database), because without it orders live in the memory of one serverless instance and can be lost between requests.
+**For an isolated demo, set `PAYMENT_PROVIDER=mock`.** Production rejects missing or partial BlindPay credentials by default. In demo mode, `/` opens a sample order and the full flow runs with the test provider (a test-mode banner is shown, no money moves, the PIX code is a clearly fake one). For a reliable demo add `DATABASE_URL` (a free Neon or Supabase database), because without it orders live in the memory of one serverless instance and can be lost between requests.
 
 The repo is ready as is: Vercel builds the Vite app as static files and serves every `/api/*` route from one function
 (`api/[...path].ts`, same code as the local server). `vercel.json` already sets the SPA fallback, security headers,
@@ -98,7 +98,7 @@ a 60 s function limit and a daily cron.
 
 Good to know:
 - Once BlindPay is configured (the three `BLINDPAY_*` ids), the app switches to real payments and refuses to run without a database, a merchant key and the webhook secret (the function answers 500 and logs what is missing).
-- With real BlindPay credentials, `/` without a `session` shows "checkout not found": real checkouts come from `POST /api/sessions`. To keep a sample order at `/` on a deployment that uses a BlindPay **development** instance, set `ENABLE_DEV_SESSIONS=true` (never with live credentials).
+- With real BlindPay credentials, `/` without a `session` shows "checkout not found": real checkouts come from `POST /api/sessions`. To keep a sample order at `/` on a deployment that uses a BlindPay **development** instance, set `ENABLE_DEV_SESSIONS=true` and `SETTLEMENT_TOKEN=USDB` (never with live credentials).
 - If the page shows a server error instead, the function is missing variables: open `/api/health` and the function logs in Vercel.
 - Merchant notifications run after the response with `waitUntil` and retry for about 40 s; if the main app was down longer, use "resend" in `/admin`.
 - Abandoned sessions are expired by the cron in `vercel.json`. Hobby plans allow one run per day; sessions also expire when a payer opens them.
@@ -170,3 +170,11 @@ examples/                              code for the main app
 - Shared rate limiting (Redis) if you run several instances.
 - Reconciliation job that lists provider payins and flags drift.
 - Add more settlement tokens as the provider supports them.
+
+
+## Payment recovery
+
+- Use a separate database and merchant callback destination for each environment. Set `MERCHANT_WEBHOOK_SECRET` whenever `MERCHANT_WEBHOOK_URL` is configured.
+- An open or processing reference returns the existing order. A different amount or a paid reference returns HTTP 409. Historical duplicates are preserved for review.
+- After an uncertain payin response, the order retains its quote. After 30 seconds the same session and still-valid quote can retry with the original idempotency key. If the quote has expired, reconcile against BlindPay before taking further action. Do not issue a new reference as a workaround.
+- If a webhook cannot be verified against the payment API, the server returns 503 for redelivery. A confirmed refund can follow payment. Preserve the original paid timestamp and handle `checkout.session.refunded` idempotently.

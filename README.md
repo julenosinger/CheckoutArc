@@ -40,15 +40,15 @@ None of these may be exposed to the browser. Values are never committed.
 - `ADMIN_TOKEN`: secret for the `/admin` page.
 - `CRON_SECRET`: secret Vercel Cron uses to expire abandoned sessions.
 - `DATABASE_POOL_MAX`: optional database pool size per instance (default 3).
-- `DATABASE_URL`: PostgreSQL or Supabase connection string (required in production).
+- `DATABASE_URL`: PostgreSQL or Supabase connection string (required for production BlindPay without Cloudflare D1).
 - `ALLOWED_REDIRECT_HOSTS`: hosts allowed for success and cancel links.
 - `SESSION_TTL_MINUTES`, `MIN_AMOUNT_CENTS`, `MAX_AMOUNT_CENTS`: session lifetime and order limits.
 - `SETTLEMENT_TOKEN`: `USDC` (or `USDT`; `USDB` on a BlindPay development instance).
 - `ENABLED_METHODS`: optional comma list to restrict payment methods.
 - `MERCHANT_WEBHOOK_URL`, `MERCHANT_WEBHOOK_SECRET`: where signed payment results are sent.
-- `PAYMENT_PROVIDER`: `blindpay` or `mock` (defaults by whether BlindPay is configured).
+- `PAYMENT_PROVIDER`: `blindpay` or `mock` (production requires complete BlindPay credentials or an explicit isolated demo with `PAYMENT_PROVIDER=mock`).
 - `BLINDPAY_API_URL`, `BLINDPAY_API_KEY`, `BLINDPAY_INSTANCE_ID`, `BLINDPAY_BLOCKCHAIN_WALLET_ID`, `BLINDPAY_WEBHOOK_SECRET`: BlindPay credentials.
-- `ENABLE_DEV_SESSIONS`: sample order at `/`. Always on in demo mode (no BlindPay credentials); with real BlindPay in production it needs `true`, only for a BlindPay development instance.
+- `ENABLE_DEV_SESSIONS`: sample order at `/`. Defaults on for mock. With BlindPay in production it requires `true` and `SETTLEMENT_TOKEN=USDB` on a development instance.
 
 ## Integrating with your store
 
@@ -63,7 +63,7 @@ The repository is ready to import in Vercel (`vercel.json` included). Step by st
 ## Deploying to Cloudflare
 
 The repository is also ready for Cloudflare Workers (single Worker serves the Vite SPA and the `/api/*` routes,
-with **D1** for storage). It works in demo mode with no credentials, exactly like Vercel.
+with **D1** for storage). For a simulation without BlindPay, explicitly set `PAYMENT_PROVIDER=mock` on an isolated demo deployment.
 
 ```bash
 bun install

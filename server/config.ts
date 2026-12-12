@@ -26,7 +26,7 @@ const blindpay = {
   walletId: env.BLINDPAY_BLOCKCHAIN_WALLET_ID ?? '',
 }
 
-const blindpayReady = Boolean(blindpay.apiKey && blindpay.instanceId && blindpay.walletId)
+const blindpayReady = Boolean(blindpay.apiKey.trim() && blindpay.instanceId.trim() && blindpay.walletId.trim())
 const requested = (env.PAYMENT_PROVIDER ?? '').toLowerCase()
 const provider: 'blindpay' | 'mock' = requested === 'mock' ? 'mock' : requested === 'blindpay' || blindpayReady ? 'blindpay' : 'mock'
 
@@ -68,14 +68,22 @@ export const config = {
 }
 
 /**
- * Demo mode (no BlindPay credentials) needs nothing. As soon as BlindPay is the provider in production,
- * everything money-related must be configured, otherwise the server refuses to run half-configured.
+ * A production deployment must explicitly select simulation or configure BlindPay.
  */
 export function assertProductionConfig(): void {
-  if (!config.isProd || config.provider !== 'blindpay') return
+  if (!config.isProd) return
+  if (requested && !['mock', 'blindpay'].includes(requested)) throw new Error('Invalid PAYMENT_PROVIDER')
+  if (config.merchantWebhookUrl && !config.merchantWebhookSecret.trim()) {
+    throw new Error('MERCHANT_WEBHOOK_SECRET is required for merchant notifications')
+  }
+  if (config.provider === 'mock') {
+    if (requested !== 'mock') throw new Error('Missing BlindPay configuration. Set PAYMENT_PROVIDER=mock only for an isolated demo.')
+    return
+  }
   const problems: string[] = []
+  if (config.devSessions && tokenRaw !== 'USDB') problems.push('Demo sessions require USDB')
   if (!blindpayReady) problems.push('BLINDPAY_API_KEY, BLINDPAY_INSTANCE_ID and BLINDPAY_BLOCKCHAIN_WALLET_ID are required')
-  if (!blindpay.webhookSecret) problems.push('BLINDPAY_WEBHOOK_SECRET is required')
-  if (!config.merchantApiKey) problems.push('MERCHANT_API_KEY is required')
+  if (!blindpay.webhookSecret.trim()) problems.push('BLINDPAY_WEBHOOK_SECRET is required')
+  if (!config.merchantApiKey.trim()) problems.push('MERCHANT_API_KEY is required')
   if (problems.length) throw new Error(`Invalid production config:\n- ${problems.join('\n- ')}`)
 }
