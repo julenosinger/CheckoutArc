@@ -45,3 +45,13 @@ export const evmAddress = (v: unknown): v is string =>
 
 // USDB on Arc Testnet has 18 decimals. API amounts use two.
 export const units = (cents: number) => BigInt(cents) * 10n ** 16n
+
+/** Formats a wei string (18 decimals) as a USDB amount using BigInt, avoiding floating-point loss.
+ *  Returns null for invalid input. Callers should only format when token and network are the expected ones. */
+export function formatWeiUsdb(amount: string): string | null {
+  if (!/^\d+$/.test(amount)) return null
+  const wei = BigInt(amount)
+  const whole = wei / 10n ** 18n
+  const frac = (wei % 10n ** 18n) / 10n ** 16n
+  return `${whole},${frac.toString().padStart(2, '0')}`
+}

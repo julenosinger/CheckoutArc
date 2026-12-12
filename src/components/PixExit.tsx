@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ARC_TESTNET, USDB_CONTRACT, evmAddress, units, type ContractStatus, type PixPayout } from '../../shared/payout'
+import { ARC_TESTNET, USDB_CONTRACT, evmAddress, formatWeiUsdb, units, type ContractStatus, type PixPayout } from '../../shared/payout'
 import type { TreasuryView } from '../../shared/treasury'
 import { adminRequest, ApiError } from '@/lib/api'
 import { formatCountdown, formatMinor, formatToken } from '@/lib/money'
@@ -65,6 +65,10 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
   const sale = sales.find(o => o.id === id)
   const p = sale?.pixPayout
   const contract = p?.contract ?? null
+  const expectedWei = p ? units(p.sender).toString() : ''
+  const contractIsExpected = contract?.token === USDB_CONTRACT && contract?.chainId === ARC_TESTNET
+  const amountMatches = contract !== null && contract.amount === expectedWei
+  const contractUsdb = contract && contractIsExpected ? formatWeiUsdb(contract.amount) : null
   const active = p?.status === 'quoted'
   const destination = view.accounts.find(a => a.id === view.accountId)
   const canQuote = sale?.status === 'paid' && destination && (!p || active)
@@ -137,19 +141,29 @@ export default function PixExit({ token, orders, view, refresh }: Props) {
             <div className="min-w-0"><dt className="text-ink/60">Token</dt><dd className="break-all font-mono">{contract.token || '—'}</dd></div>
             <div><dt className="text-ink/60">Chain ID</dt><dd className="font-mono">{contract.chainId}</dd></div>
             <div><dt className="text-ink/60">Função</dt><dd className="font-mono">{contract.functionName || '—'}</dd></div>
-            <div className="min-w-0"><dt className="text-ink/60">Quantia (unidades mínimas)</dt><dd className="break-all font-mono">{contract.amount || '—'}</dd></div>
+            <div className="min-w-0"><dt className="text-ink/60">Quantia no contrato (wei)</dt><dd className="break-all font-mono">{contract.amount || '—'}</dd></div>
           </dl>
+          <p className="text-ink/70">
+            Solicitado no pedido: <span className="font-semibold">{usdb(p.sender)}</span>
+            {' · '}Informado pelo contrato: <span className="font-semibold">{contractUsdb ? contractUsdb + ' USDB' : '—'}</span>
+          </p>
+          {contract.status === 'divergent' && (
+            <p className="rounded-lg bg-red-50 p-2 font-semibold text-red-700" role="alert">
+              Divergência detectada{contract.token !== USDB_CONTRACT ? ' · token inesperado' : ''}
+              {contract.chainId !== ARC_TESTNET ? ' · rede inesperada' : ''}
+              {!amountMatches ? ' · quantidade diferente do pedido' : ''}. Revise antes de prosseguir.
+            </p>
+          )}
           <div>
             <dt className="text-ink/60">Contrato informado pela BlindPay (spender)</dt>
             <dd className="mt-0.5 flex items-start gap-2">
               <code className="min-w-0 flex-1 break-all">{contract.spender || '—'}</code>
-              {contract.spender && (
+              {evmAddress(contract.spender) && (
                 <button type="button" disabled={busy} className="shrink-0 rounded-lg border border-ink/15 px-2 py-1 font-semibold hover:bg-ink/5"
                   onClick={() => void copy(contract.spender)}>{copied === contract.spender ? 'Copiado' : 'Copiar'}</button>
               )}
             </dd>
           </div>
-          <p className="text-ink/70">Quantia em USDB: {usdb(p.sender)}</p>
           {contract.status !== 'validated' && <p className="text-ink/60">Metadados apenas informativos. Não correspondem a um contrato autorizado.</p>}
         </div>
       )}

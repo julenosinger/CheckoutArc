@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ARC_TESTNET, USDB_CONTRACT, units } from '../../shared/payout.js'
+import { ARC_TESTNET, USDB_CONTRACT, evmAddress, formatWeiUsdb, units } from '../../shared/payout.js'
 import { config } from '../config.js'
 import { parseQuote, payout } from './payout.js'
 
@@ -92,4 +92,25 @@ test('payout actions reject requests without admin authentication', async () => 
       await expect(payout(req, 'cs_test', action)).rejects.toMatchObject({ status: 401 })
     }
   } finally { Object.assign(config, original) }
+})
+
+test('formatWeiUsdb converts wei to USDB with BigInt and 18 decimals', () => {
+  expect(formatWeiUsdb(units(5000).toString())).toBe('50,00')
+  expect(formatWeiUsdb(units(1).toString())).toBe('0,01')
+  expect(formatWeiUsdb('0')).toBe('0,00')
+  expect(formatWeiUsdb('1000000000000000000')).toBe('1,00')
+  expect(formatWeiUsdb('123456789012345678901')).toBe('123,45')
+  expect(formatWeiUsdb('')).toBeNull()
+  expect(formatWeiUsdb('abc')).toBeNull()
+  expect(formatWeiUsdb('-1')).toBeNull()
+  expect(formatWeiUsdb('1.5')).toBeNull()
+})
+
+test('evmAddress rejects malformed addresses so they cannot be copied', () => {
+  expect(evmAddress('0x' + '1'.repeat(40))).toBe(true)
+  expect(evmAddress(USDB_CONTRACT)).toBe(true)
+  expect(evmAddress('')).toBe(false)
+  expect(evmAddress('not-an-address')).toBe(false)
+  expect(evmAddress('0x123')).toBe(false)
+  expect(evmAddress('0x' + '0'.repeat(40))).toBe(false)
 })
