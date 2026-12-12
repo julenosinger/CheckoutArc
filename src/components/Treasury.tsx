@@ -1,3 +1,4 @@
+import PixExit from './PixExit'
 import { useEffect, useState } from 'react'
 import { Landmark, ChevronDown } from 'lucide-react'
 import type { TreasuryView } from '../../shared/treasury'
@@ -14,7 +15,7 @@ const messages: Record<string, string> = {
   'treasury.unknownAccount': 'Conta indisponível. Atualize a lista antes de escolher outra conta.',
 }
 
-export default function Treasury({ token }: { token: string }) {
+export default function Treasury({ token, orders, refresh }: Omit<React.ComponentProps<typeof PixExit>, 'view'>) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<TreasuryView>()
   const [selected, setSelected] = useState('')
@@ -100,6 +101,8 @@ export default function Treasury({ token }: { token: string }) {
           <p>Use CPF e CNPJ apenas com números. O cadastro envia a chave à BlindPay. Evite dados pessoais no apelido.</p>
           <button className={button} disabled={busy} type="submit">{busy ? 'Cadastrando…' : 'Cadastrar na BlindPay'}</button>
         </form>}
+        {view.token === 'USDB' && !adding && selected === (view.accountId ?? '') &&
+          <PixExit token={token} orders={orders} refresh={refresh} view={view} />}
       </>}
     </div>}
   </section>

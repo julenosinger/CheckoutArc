@@ -1,3 +1,4 @@
+import { payout } from './api/payout.js'
 import { treasury } from './api/treasury.js'
 /**
  * Runtime-neutral request handler: `(Request) => Response`.
@@ -53,6 +54,8 @@ async function route(req: Request): Promise<Response> {
   if (m === 'GET' && estimate) return getEstimate(req, estimate[1] as string)
   const order = /^\/api\/orders\/([\w-]+)$/.exec(path)
   if (m === 'GET' && order) return getOrder(req, order[1] as string)
+  const pixAction = /^\/api\/admin\/orders\/([\w-]+)\/pix\/(quote|confirm|sync)$/.exec(path)
+  if (m === 'POST' && pixAction) return payout(req, pixAction[1]!, pixAction[2]!)
   const adminAction = /^\/api\/admin\/orders\/([\w-]+)\/(sync|resend)$/.exec(path)
   if (m === 'POST' && adminAction) {
     const id = adminAction[1] as string

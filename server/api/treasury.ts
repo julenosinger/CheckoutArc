@@ -40,7 +40,7 @@ async function bankAccounts(customer: string, data?: { name: string; pix_key: st
   }
 }
 
-async function list(customer: string): Promise<TreasuryView['accounts']> {
+export async function listPixAccounts(customer: string): Promise<TreasuryView['accounts']> {
   const result = await bankAccounts(customer)
   const rows = Array.isArray(result) ? result : result?.data ?? result?.items
   if (!Array.isArray(rows)) throw unavailable()
@@ -54,6 +54,12 @@ async function list(customer: string): Promise<TreasuryView['accounts']> {
   })
 }
 
+export function treasuryScope() {
+  const { customerId, instanceId, walletId } = config.blindpay
+  const token = config.settlement.token
+  return createHash('sha256').update(JSON.stringify([instanceId, customerId, walletId, token])).digest('hex')
+}
+
 export async function treasury(req: Request, register = false) {
   guard(req)
   const { customerId, instanceId, walletId } = config.blindpay
@@ -65,11 +71,11 @@ export async function treasury(req: Request, register = false) {
     if (req.method !== 'GET') throw new AppError(409, 'treasury.unconfigured')
     return json({ ...empty, token, accounts: [], state: 'unconfigured', canRegister } satisfies TreasuryView)
   }
-  const scope = createHash('sha256').update(JSON.stringify([instanceId, customerId, walletId, token])).digest('hex')
+  const scope = treasuryScope()
   const store = getStore()
   if (req.method === 'GET') {
     const choice = await store.getPreference(scope) ?? empty
-    const accounts = await list(customerId).catch(() => null)
+    const accounts = await listPixAccounts(customerId).catch(() => null)
     return json({ ...choice, token, accounts: accounts ?? [], canRegister: canRegister && !!accounts,
       state: accounts ? 'ready' : 'offline' } satisfies TreasuryView)
   }
@@ -88,7 +94,7 @@ export async function treasury(req: Request, register = false) {
   const { revision, accountId: id } = body
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
     !(id === null || (typeof id === 'string' && accountId.test(id)))) throw new AppError(400, 'treasury.invalid')
-  if (id !== null && !(await list(customerId)).some(a => a.id === id)) throw new AppError(409, 'treasury.unknownAccount')
+  if (id !== null && !(await listPixAccounts(customerId)).some(a => a.id === id)) throw new AppError(409, 'treasury.unknownAccount')
   if (!await store.savePreference(scope, { revision, accountId: id })) throw new AppError(409, 'treasury.conflict')
   return json({ revision: revision + 1, accountId: id })
 }

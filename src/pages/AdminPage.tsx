@@ -7,6 +7,8 @@ import { adminRequest, ApiError } from '@/lib/api'
 import { formatMinor } from '@/lib/money'
 
 interface AdminOrder {
+  provider: string
+  pixPayout?: import('../../shared/payout').PixPayout
   id: string
   reference: string
   status: OrderStatus
@@ -133,7 +135,7 @@ export default function AdminPage() {
         </div>
       </div>
       {error && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-      {!error && <Treasury key={token} token={token} />}
+      {!error && <Treasury key={token} token={token} orders={orders} refresh={refresh} />}
 
       <section className={`${card} overflow-x-auto p-2`}>
         <table className="w-full min-w-[760px] text-left text-sm">

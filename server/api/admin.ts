@@ -32,6 +32,7 @@ const view = (o: Order) => ({
   quote: o.quote ? { senderAmount: o.quote.senderAmount, senderCurrency: o.quote.senderCurrency, rate: o.quote.rate } : null,
   createdAt: o.createdAt,
   paidAt: o.paidAt,
+  pixPayout: o.pixPayout,
   lastSyncAt: o.lastSyncAt,
   deliveries: o.deliveries,
 })

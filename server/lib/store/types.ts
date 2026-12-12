@@ -1,3 +1,4 @@
+import type { PixPayout } from '../../../shared/payout.js'
 import type { TreasuryChoice } from '../../../shared/treasury.js'
 import type { SettlementToken } from '../../config.js'
 import type { Instructions, OrderStatus, PaymentMethod, PublicQuote } from '../../../shared/types.js'
@@ -11,6 +12,7 @@ export interface MerchantDelivery {
 }
 
 export interface Order {
+  pixPayout?: PixPayout
   id: string
   reference: string
   description: string | null

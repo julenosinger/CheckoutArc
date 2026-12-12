@@ -18,6 +18,7 @@ export type SettlementToken = (typeof SETTLEMENT_TOKENS)[number]
 const isProd = env.NODE_ENV === 'production'
 
 const blindpay = {
+  arcSpender: env.BLINDPAY_ARC_TESTNET_SPENDER?.trim().toLowerCase() ?? '',
   customerId: env.BLINDPAY_CUSTOMER_ID?.trim() ?? '',
   apiUrl: env.BLINDPAY_API_URL ?? 'https://api.blindpay.com',
   apiKey: env.BLINDPAY_API_KEY ?? '',

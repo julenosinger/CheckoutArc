@@ -217,3 +217,34 @@ customer, wallet and token. Pix keys are excluded from the local preferences tab
 The current checkout remains single-merchant. Test the HTTP contract with
 `bun run test:worker` (local D1 and simulated provider), then validate it against
 the development instance separately.
+
+## Phase 3B · Manual Pix payout in the development instance
+
+Only USDB on Arc Testnet is supported. Use an isolated Worker, D1 database,
+BlindPay development customer and test wallet. No wallet private keys or recovery phrases belong in the
+browser or server. Use the extension to review and sign the wallet approval.
+
+- Save a test Pix recipient under **Tesouraria**. Choose a paid USDB order among
+  the latest 100 and click **Cotar saída em reais**. The server checks the original
+  payin, its customer, network, amount and registered wallet before requesting a
+  sender-fixed quote. The provider's receiver amount is already net. Fees invoiced
+  separately must not be subtracted from it again.
+- Without `BLINDPAY_ARC_TESTNET_SPENDER` the flow stops at preview. Only configure
+  it with the BlindPay spender contract independently verified for Arc Testnet.
+  Do not substitute the token contract or the merchant address. Mismatched
+  network, approval amount, spender or USDB token also disable execution.
+- Inspect recipient, net value and fees. On chain 5042002, approve the exact
+  quoted test amount in the connected EVM wallet. This is an ERC-20 allowance
+  shared by the owner and spender, not bound to a single quote. Never authorize
+  more than needed. Revoke any unused approval in the wallet, including when
+  abandoning an expired quote. The admin must separately confirm the test Pix.
+- **Consultar saída** checks the provider on demand. Payout status is separate
+  from the incoming payment. A response timeout locks that order against another
+  submission. If its payout ID is missing, match the quote in the development
+  dashboard and reconcile using the existing po_ ID. If no payout can be located,
+  keep the order locked and investigate with BlindPay. Never create a replacement
+  sale to bypass a lock. There is no automatic payout or live execution.
+- No new table is required. The private order JSON stores the payout snapshot.
+  Verify with `bun run test:worker` and `TEST_LOST_RESPONSE=1 bun run test:worker`.
+  Both intercept outgoing calls. These checks do not exercise real wallet signing,
+  bank transfers or the actual provider's payout service.

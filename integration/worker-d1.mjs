@@ -12,6 +12,7 @@ const bindings = {
   BLINDPAY_API_URL: 'https://provider.invalid', BLINDPAY_API_KEY: 'fixture',
   BLINDPAY_BLOCKCHAIN_WALLET_ID: 'bw_local', BLINDPAY_INSTANCE_ID: 'in_local',
   BLINDPAY_WEBHOOK_SECRET: 'whsec_' + secret.toString('base64'),
+  BLINDPAY_ARC_TESTNET_SPENDER: '0x' + '1'.repeat(40),
   ADMIN_TOKEN: 'test_admin', BLINDPAY_CUSTOMER_ID: 're_local',
   MERCHANT_API_KEY: 'local', MERCHANT_WEBHOOK_URL: 'https://merchant.invalid/events',
   MERCHANT_WEBHOOK_SECRET: 'local-signing',
@@ -19,6 +20,13 @@ const bindings = {
 let accountOffline = false
 const keys = []
 const accounts = [{ id: 'ba_wrong', type: 'ach' }, { id: 'ba_foreign', type: 'pix', customer_id: 're_foreign' }]
+const wallet = '0x' + '2'.repeat(40)
+const arcToken = '0x83cd7e0a1e8ae37ec75842544d77e190f386b73a'
+const arcAmount = 50000000000000000000n
+let allowance = 0n
+let outgoing = 'processing'
+let responseLost = false
+let quotation = 0
 const sent = []
 const calls = []
 let paymentStatus = 'processing'
@@ -27,6 +35,13 @@ let quoteAmount = 5000
 const hmac = (key, message, format) => createHmac('sha256', key).update(message).digest(format)
 async function outboundService(req) {
   const url = new URL(req.url)
+  if (url.origin === 'https://rpc.testnet.arc.io') {
+    const rpc = await req.json()
+    assert.equal(rpc.method, 'eth_call')
+    assert.equal(rpc.params[0].to, arcToken)
+    assert.equal(rpc.params[0].data, '0xdd62ed3e' + wallet.slice(2).padStart(64, '0') + bindings.BLINDPAY_ARC_TESTNET_SPENDER.slice(2).padStart(64, '0'))
+    return Response.json({ result: '0x' + allowance.toString(16).padStart(64, '0') })
+  }
   if (url.href === bindings.MERCHANT_WEBHOOK_URL) {
     const raw = await req.text()
     const signature = req.headers.get('x-checkout-signature')
@@ -41,6 +56,26 @@ async function outboundService(req) {
   const body = req.method === 'POST' ? await req.json() : null
   calls.push({ route, body, key: req.headers.get('idempotency-key') })
   switch (route) {
+    case 'GET customers/re_local/blockchain-wallets/bw_local':
+      return Response.json({ id: 'bw_local', customer_id: 're_local', network: 'arc_testnet', address: wallet })
+    case 'POST quotes':
+      assert.deepEqual(body, { bank_account_id: 'ba_local', network: 'arc_testnet', token: 'USDB',
+        request_amount: 5000, currency_type: 'sender', cover_fees: false })
+      return Response.json({ id: 'qu_' + ++quotation, expires_at: Date.now() + 300000, sender_amount: 5000,
+        receiver_amount: 27451, commercial_quotation: 560, blindpay_quotation: 554.5, flat_fee: 40,
+        contract: { network: { chainId: 5042002 }, address: arcToken, functionName: 'approve',
+          amount: arcAmount.toString(), blindpayContractAddress: bindings.BLINDPAY_ARC_TESTNET_SPENDER } })
+    case 'POST payouts/evm':
+      assert.deepEqual(body, { quote_id: 'qu_' + quotation, sender_wallet_address: wallet })
+      assert.equal(req.headers.get('idempotency-key'), 'pix-qu_' + quotation)
+      if (responseLost) return new Response('unavailable', { status: 503 })
+      return Response.json({ id: 'po_1', status: 'processing', bank_account_id: 'ba_local' })
+    case 'GET payouts/po_1':
+    case 'GET payouts/po_other':
+      return Response.json({ id: route.endsWith('other') ? 'po_other' : 'po_1', status: outgoing,
+        quote_id: route.endsWith('other') ? 'qu_other' : 'qu_' + quotation, customer_id: 're_local',
+        instance_id: 'in_local', network: 'arc_testnet', token: 'USDB', type: 'pix', currency: 'BRL',
+        sender_wallet_address: wallet, sender_amount: 5000, receiver_amount: 27451 })
     case 'GET customers/re_local/bank-accounts':
       return accountOffline ? new Response('offline', { status: 503 }) : Response.json(accounts)
     case 'POST customers/re_local/bank-accounts':
@@ -57,7 +92,8 @@ async function outboundService(req) {
     case 'GET payins/pi_test':
       if (paymentStatus === 'offline') return new Response('offline', { status: 503 })
       return Response.json({
-        id: 'pi_test', status: paymentStatus, payment_method: 'pix', receiver_amount: amount,
+        id: 'pi_test', address: wallet, instance_id: 'in_local', customer_id: 're_local',
+        token: 'USDB', network: 'arc_testnet', status: paymentStatus, payment_method: 'pix', receiver_amount: amount,
         pix_code: 'PIX-TEST-ONLY', tracking_complete: { transaction_hash: '0xtest' },
       })
     default: throw new Error('Unexpected request: ' + route)
@@ -139,6 +175,47 @@ try {
   assert.equal((await api(path)).status, 'paid')
   paymentStatus = 'offline'
   await webhook('msg_1')
+  const exitPath = 'admin/orders/' + session_id + '/pix/'
+  const auth = { authorization: 'Bearer test_admin' }
+  await api(exitPath + 'quote', {}, 401)
+  const pref = { revision: 1, accountId: 'ba_local' }
+  accounts.push({ id: 'ba_local', type: 'pix', customer_id: 're_local', pix_key: 'test@example.com' })
+  await api('admin/treasury', { revision: 0, accountId: 'ba_local' }, 200, auth)
+  const exit = (kind, body, status = 200) => api(exitPath + kind, body, status, auth)
+  paymentStatus = 'completed'
+  await exit('quote', { ...pref, accountId: 'ba_foreign' }, 409)
+  const firstQuote = await exit('quote', pref)
+  assert.equal(firstQuote.receiver, 27451)
+  const secondQuote = await exit('quote', pref)
+  const confirm = { ...pref, confirm: true, quoteId: secondQuote.quoteId }
+  await exit('confirm', { ...confirm, quoteId: firstQuote.quoteId }, 409)
+  await exit('confirm', { ...confirm, confirm: false }, 409)
+  await exit('confirm', confirm, 409)
+  assert.ok(!calls.some(c => c.route === 'POST payouts/evm'))
+  allowance = arcAmount
+  if (process.env.TEST_LOST_RESPONSE) {
+    responseLost = true
+    await exit('confirm', confirm, 503)
+    await exit('confirm', confirm, 409)
+    await exit('quote', pref, 409)
+    await exit('sync', { id: 'po_other' }, 502)
+    await exit('sync', { id: 'po_1' })
+  } else {
+    const attempts = await Promise.all([1, 2].map(() => mf.dispatchFetch('https://checkout.invalid/api/' + exitPath + 'confirm',
+      { method: 'POST', headers: auth, body: JSON.stringify(confirm) })))
+    assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409])
+    for (const r of attempts) await r.text()
+  }
+  assert.equal(calls.filter(c => c.route === 'POST payouts/evm').length, 1)
+  assert.ok(!('pixPayout' in await api(path)))
+  for (const state of ['on_hold', process.env.TEST_LOST_RESPONSE ? 'failed' : 'completed', 'processing', 'refunded']) {
+    outgoing = state
+    assert.equal((await exit('sync', {})).status, state === 'processing' ? (process.env.TEST_LOST_RESPONSE ? 'failed' : 'completed') : state)
+  }
+  assert.equal((await api(path)).status, 'paid')
+  assert.equal(sent.length, 1)
+  await api('admin/treasury', { revision: 1, accountId: null }, 200, auth)
+  accounts.pop()
   paymentStatus = 'refunded'
   await webhook('msg_2')
   await waitForNotice(2)
@@ -170,20 +247,22 @@ try {
   assert.equal(view.accountId, null)
   assert.equal(view.accounts.length, 1)
   assert.ok(!JSON.stringify(view).includes('test@example.com'))
-  await save(0, 'ba_local')
+  await save(2, 'ba_local')
   assert.equal((await read()).accountId, 'ba_local')
   await save(0, null, 409)
-  await save(1, 'ba_local')
+  await save(3, 'ba_local')
   await save(1, null, 409)
   accountOffline = true
   assert.equal((await read()).state, 'offline')
-  await save(2, 'ba_local', 503)
+  await save(4, 'ba_local', 503)
   assert.equal((await read()).accountId, 'ba_local')
-  await save(2, null)
+  await save(4, null)
   assert.equal((await read()).accountId, null)
   assert.equal((await api(path)).status, 'refunded')
   assert.equal(sent.length, 2)
-  assert.ok(!calls.some(c => c.route.includes('/payouts')))
+  await exit('quote', pref, 409)
+  assert.equal(calls.filter(c => c.route === 'POST payouts/evm').length, 1)
+  console.log('PASS payout: quote, authorization, duplicate protection and reconciliation')
   console.log('PASS treasury: admin, scoped Pix, masking, stale changes and provider outage')
   console.log('PASS Worker + local D1 + simulated BlindPay HTTP + signed merchant notifications')
 } finally {
