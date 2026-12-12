@@ -26,5 +26,26 @@
     "NODE_ENV": "production",
     "SETTLEMENT_TOKEN": "USDB",
     "CHECKOUT_PUBLIC_URL": "https://checkout-arc.julenosinger.workers.dev"
+  },
+  "env": {
+    "staging": {
+      "name": "checkout-arc-staging",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "checkout-arc-staging-db",
+          "database_id": "c3379891-d146-4712-af51-d06b2f14a93c"
+        }
+      ],
+      "triggers": {
+        "crons": []
+      },
+      "vars": {
+        "NODE_ENV": "production",
+        "SETTLEMENT_TOKEN": "USDB",
+        "PAYMENT_PROVIDER": "blindpay",
+        "CHECKOUT_PUBLIC_URL": "https://checkout-arc-staging.julenosinger.workers.dev"
+      }
+    }
   }
 }
