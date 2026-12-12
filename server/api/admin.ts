@@ -13,7 +13,7 @@ import { resendMerchantNotification } from '../lib/notify.js'
 import { syncOrder } from '../lib/orders.js'
 import { getStore, type Order } from '../lib/store/index.js'
 
-function guard(req: Request): void {
+export function guard(req: Request): void {
   rateLimit(req, 'admin', 120)
   if (!hasBearer(req, config.adminToken)) throw new AppError(401, 'auth.invalidKey')
 }

@@ -1,3 +1,4 @@
+import type { TreasuryChoice } from '../../../shared/treasury.js'
 import type { OrderStatus } from '../../../shared/types.js'
 import type { Order, Store, WebhookLog } from './types.js'
 
@@ -48,8 +49,27 @@ export class PostgresStore implements Store {
     return this.sqlPromise
   }
 
+  async getPreference(scope: string) {
+    const sql = await this.sql()
+    const [row] = await sql<{ revision: number; account_id: string | null }[]>`SELECT revision, account_id FROM treasury_preferences WHERE scope = ${scope}`
+    return row ? { revision: row.revision, accountId: row.account_id } : null
+  }
+
+  async savePreference(scope: string, choice: TreasuryChoice) {
+    const sql = await this.sql()
+    const rows = choice.revision === 0
+      ? await sql`INSERT INTO treasury_preferences (scope, revision, account_id) VALUES (${scope}, 1, ${choice.accountId}) ON CONFLICT (scope) DO NOTHING RETURNING revision`
+      : await sql`UPDATE treasury_preferences SET account_id = ${choice.accountId}, revision = revision + 1 WHERE scope = ${scope} AND revision = ${choice.revision} RETURNING revision`
+    return rows.length === 1
+  }
+
   async init(): Promise<void> {
     const sql = await this.sql()
+    await sql`CREATE TABLE IF NOT EXISTS treasury_preferences (
+        scope TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        account_id TEXT
+      )`
     await sql`
       CREATE TABLE IF NOT EXISTS orders (
         id          TEXT PRIMARY KEY,

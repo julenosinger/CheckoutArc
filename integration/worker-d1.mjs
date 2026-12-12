@@ -12,9 +12,13 @@ const bindings = {
   BLINDPAY_API_URL: 'https://provider.invalid', BLINDPAY_API_KEY: 'fixture',
   BLINDPAY_BLOCKCHAIN_WALLET_ID: 'bw_local', BLINDPAY_INSTANCE_ID: 'in_local',
   BLINDPAY_WEBHOOK_SECRET: 'whsec_' + secret.toString('base64'),
+  ADMIN_TOKEN: 'test_admin', BLINDPAY_CUSTOMER_ID: 're_local',
   MERCHANT_API_KEY: 'local', MERCHANT_WEBHOOK_URL: 'https://merchant.invalid/events',
   MERCHANT_WEBHOOK_SECRET: 'local-signing',
 }
+let accountOffline = false
+const keys = []
+const accounts = [{ id: 'ba_wrong', type: 'ach' }, { id: 'ba_foreign', type: 'pix', customer_id: 're_foreign' }]
 const sent = []
 const calls = []
 let paymentStatus = 'processing'
@@ -37,6 +41,13 @@ async function outboundService(req) {
   const body = req.method === 'POST' ? await req.json() : null
   calls.push({ route, body, key: req.headers.get('idempotency-key') })
   switch (route) {
+    case 'GET customers/re_local/bank-accounts':
+      return accountOffline ? new Response('offline', { status: 503 }) : Response.json(accounts)
+    case 'POST customers/re_local/bank-accounts':
+      assert.deepEqual(body, { name: 'Principal', type: 'pix', pix_key: 'test@example.com' })
+      keys.push(req.headers.get('idempotency-key'))
+      if (keys.length === 1) accounts.push({ ...body, id: 'ba_local', customer_id: 're_local' })
+      return Response.json({ id: 'ba_local' })
     case 'POST payin-quotes/fx': return Response.json({ result_amount: 25000, blindpay_quotation: 500 })
     case 'POST payin-quotes': return Response.json({
       id: 'qu_test', receiver_amount: quoteAmount, sender_amount: 25123,
@@ -139,6 +150,41 @@ try {
   const second = await api('sessions', { ...order, reference: 'sale-2' }, 201, { authorization: 'Bearer local' })
   quoteAmount = 4999
   await api('quote', { ...quote, session_id: second.id }, 502)
+  const pathAdmin = 'admin/treasury'
+  const admin = { authorization: 'Bearer test_admin' }
+  const read = () => api(pathAdmin, undefined, 200, admin)
+  const save = (revision, accountId, status = 200) => api(pathAdmin, { revision, accountId }, status, admin)
+  await api(pathAdmin, undefined, 401)
+  await api(pathAdmin, {}, 401)
+  await api(pathAdmin + '/accounts', {}, 401)
+  assert.equal((await read()).state, 'ready')
+  assert.deepEqual((await read()).accounts, [])
+  await save(0, 'ba_wrong', 409)
+  await save(0, 'ba_foreign', 409)
+  await api(pathAdmin + '/accounts', { name: 'Principal', key: 'bad' }, 400, admin)
+  for (let i = 0; i < 2; i++) {
+    await api(pathAdmin + '/accounts', { name: 'Principal', key: 'test@example.com' }, 201, admin)
+  }
+  assert.ok(keys[0] && keys[0] === keys[1])
+  const view = await read()
+  assert.equal(view.accountId, null)
+  assert.equal(view.accounts.length, 1)
+  assert.ok(!JSON.stringify(view).includes('test@example.com'))
+  await save(0, 'ba_local')
+  assert.equal((await read()).accountId, 'ba_local')
+  await save(0, null, 409)
+  await save(1, 'ba_local')
+  await save(1, null, 409)
+  accountOffline = true
+  assert.equal((await read()).state, 'offline')
+  await save(2, 'ba_local', 503)
+  assert.equal((await read()).accountId, 'ba_local')
+  await save(2, null)
+  assert.equal((await read()).accountId, null)
+  assert.equal((await api(path)).status, 'refunded')
+  assert.equal(sent.length, 2)
+  assert.ok(!calls.some(c => c.route.includes('/payouts')))
+  console.log('PASS treasury: admin, scoped Pix, masking, stale changes and provider outage')
   console.log('PASS Worker + local D1 + simulated BlindPay HTTP + signed merchant notifications')
 } finally {
   await mf.dispose()

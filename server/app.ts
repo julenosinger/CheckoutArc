@@ -1,3 +1,4 @@
+import { treasury } from './api/treasury.js'
 /**
  * Runtime-neutral request handler: `(Request) => Response`.
  * Used by the local Bun server (server/index.ts) and by the Vercel function (api/[...path].ts).
@@ -43,6 +44,8 @@ async function route(req: Request): Promise<Response> {
   if (m === 'POST' && path === '/api/create-payment') return postCreatePayment(req)
   if (m === 'POST' && path === '/api/webhook') return handleWebhook(req)
   if (m === 'GET' && path === '/api/cron/expire') return cronExpire(req)
+  if ((m === 'GET' || m === 'POST') && path === '/api/admin/treasury') return treasury(req)
+  if (m === 'POST' && path === '/api/admin/treasury/accounts') return treasury(req, true)
   if (m === 'GET' && path === '/api/admin/orders') return adminOrders(req)
   if (m === 'GET' && path === '/api/admin/events') return adminEvents(req)
 

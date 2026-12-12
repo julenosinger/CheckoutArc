@@ -1,3 +1,4 @@
+import type { TreasuryChoice } from '../../../shared/treasury.js'
 import type { OrderStatus } from '../../../shared/types.js'
 import type { Order, Store, WebhookLog } from './types.js'
 
@@ -33,10 +34,15 @@ interface EventRow {
 
 const parseOrder = (data: string): Order => JSON.parse(data) as Order
 
-// Mirrors migrations/0001_init.sql. Kept here too so the schema exists even if
+// Mirrors migrations/0001_init.sql and 0002_treasury.sql. Kept here too so the schema exists even if
 // migrations were not applied yet (idempotent, runs on every cold start).
 // Split into individual statements: D1's exec() does not split multi-statement strings.
 const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS treasury_preferences (
+      scope TEXT PRIMARY KEY,
+      revision INTEGER NOT NULL,
+      account_id TEXT
+    )`,
   `CREATE TABLE IF NOT EXISTS orders (
     id         TEXT PRIMARY KEY,
     reference  TEXT NOT NULL,
@@ -62,6 +68,18 @@ export class D1Store implements Store {
   readonly kind = 'd1'
 
   constructor(private readonly db: D1Database) {}
+
+  async getPreference(scope: string) {
+    const row = await this.db.prepare('SELECT revision, account_id FROM treasury_preferences WHERE scope = ?').bind(scope).first<{ revision: number; account_id: string | null }>()
+    return row ? { revision: row.revision, accountId: row.account_id } : null
+  }
+
+  async savePreference(scope: string, choice: TreasuryChoice) {
+    const result = choice.revision === 0
+      ? await this.db.prepare('INSERT INTO treasury_preferences (scope, revision, account_id) VALUES (?, 1, ?) ON CONFLICT (scope) DO NOTHING').bind(scope, choice.accountId).run()
+      : await this.db.prepare('UPDATE treasury_preferences SET account_id = ?, revision = revision + 1 WHERE scope = ? AND revision = ?').bind(choice.accountId, scope, choice.revision).run()
+    return result.meta.changes === 1
+  }
 
   async init(): Promise<void> {
     for (const statement of SCHEMA) {

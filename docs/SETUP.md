@@ -188,3 +188,32 @@ For an existing isolated development Worker run `bun run check:sandbox https://Y
 Before deploying, explicitly select `PAYMENT_PROVIDER=mock` for a simulated demo. For BlindPay development use a separate D1 database, `PAYMENT_PROVIDER=blindpay`, `SETTLEMENT_TOKEN=USDB` and development credentials configured in Worker secrets. Use the development instance's webhook secret and register the matching Worker URL ending in `/api/webhook`. Keep the merchant notification destination isolated from live sales.
 
 For acceptance, use a test merchant session and the provider's approved development payer data. Verify the Pix quote, expected receiver amount in minor units, one payin per order, signed webhook delivery, D1 status and a single signed merchant completion. If the receiver amount differs or is missing, reconcile the provider payment before retrying. A mock completion does not qualify as a BlindPay confirmation.
+
+## Treasury and Pix preferences (phase 3A)
+
+Keep the development Worker and D1 separate from live sales. Set the server-side
+`BLINDPAY_CUSTOMER_ID` to the development customer ID (`re_...`) for the
+merchant that owns the configured wallet. This is distinct from the instance ID
+and the blockchain wallet ID. It is optional for checkout. Missing configuration
+disables the treasury controls without affecting payins.
+
+1. Apply the additive D1 migration `0002_treasury.sql` to the intended environment.
+   The store also creates this table on initialization. Leave the existing orders
+   and webhook tables intact.
+2. Open `/admin`, authenticate with `ADMIN_TOKEN` and expand **Tesouraria**.
+3. In a BlindPay development instance with USDB, register a test Pix key using an
+   alias without personal data. This sends the key to BlindPay. Check the provider
+   dashboard before retrying if a registration times out. Live-token registration
+   is disabled.
+4. Select the account, save, reload and verify the selection. Switch back to the
+   wallet to clear the choice. Saving a preference never authorizes a withdrawal,
+   requests an exchange quote or sends a payout.
+5. If the list is unavailable or a saved recipient disappears, verify the customer
+   and bank account directly in BlindPay before proceeding. A listed recipient
+   may belong to a third party. Account ownership must be checked before payouts.
+
+Storage contains the provider account ID and revision under a hash of the instance,
+customer, wallet and token. Pix keys are excluded from the local preferences table.
+The current checkout remains single-merchant. Test the HTTP contract with
+`bun run test:worker` (local D1 and simulated provider), then validate it against
+the development instance separately.

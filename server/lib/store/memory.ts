@@ -1,3 +1,4 @@
+import type { TreasuryChoice } from '../../../shared/treasury.js'
 import type { OrderStatus } from '../../../shared/types.js'
 import type { Order, Store, WebhookLog } from './types.js'
 
@@ -8,6 +9,19 @@ export class MemoryStore implements Store {
   private events = new Map<string, WebhookLog>()
   /** Serializes updates per order so concurrent webhook + sync cannot interleave. */
   private locks = new Map<string, Promise<unknown>>()
+
+  private preferences = new Map<string, TreasuryChoice>()
+
+  async getPreference(scope: string) {
+    const current = this.preferences.get(scope)
+    return current ? { ...current } : null
+  }
+
+  async savePreference(scope: string, choice: TreasuryChoice) {
+    if ((this.preferences.get(scope)?.revision ?? 0) !== choice.revision) return false
+    this.preferences.set(scope, { ...choice, revision: choice.revision + 1 })
+    return true
+  }
 
   init(): Promise<void> {
     return Promise.resolve()

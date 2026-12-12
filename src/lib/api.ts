@@ -40,6 +40,6 @@ export const api = {
     request<{ id: string; checkout_url: string }>('/api/dev/session', { method: 'POST', body: JSON.stringify({ amount_cents: amountCents, reference, description }) }),
 }
 
-export function adminRequest<T>(token: string, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  return request<T>(path, { method, headers: { authorization: `Bearer ${token}` } })
+export function adminRequest<T>(token: string, path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<T> {
+  return request<T>(path, { method, body: JSON.stringify(body), headers: { authorization: `Bearer ${token}` } })
 }

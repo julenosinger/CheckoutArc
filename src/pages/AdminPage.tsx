@@ -1,3 +1,4 @@
+import Treasury from '@/components/Treasury'
 import { useEffect, useState } from 'react'
 import { Loader2, RefreshCw, Send } from 'lucide-react'
 import type { OrderStatus } from '../../shared/types'
@@ -132,6 +133,7 @@ export default function AdminPage() {
         </div>
       </div>
       {error && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+      {!error && <Treasury key={token} token={token} />}
 
       <section className={`${card} overflow-x-auto p-2`}>
         <table className="w-full min-w-[760px] text-left text-sm">

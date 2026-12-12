@@ -1,3 +1,4 @@
+import type { TreasuryChoice } from '../../../shared/treasury.js'
 import type { SettlementToken } from '../../config.js'
 import type { Instructions, OrderStatus, PaymentMethod, PublicQuote } from '../../../shared/types.js'
 
@@ -55,6 +56,8 @@ export interface WebhookLog {
 export interface Store {
   readonly kind: string
   init(): Promise<void>
+  getPreference(scope: string): Promise<TreasuryChoice | null>
+  savePreference(scope: string, choice: TreasuryChoice): Promise<boolean>
   /** Atomically insert only when no open, processing or paid order owns this reference. */
   create(order: Order): Promise<boolean>
   get(id: string): Promise<Order | null>
